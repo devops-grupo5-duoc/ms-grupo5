@@ -65,7 +65,7 @@ jobs:
         run: |
           BASE=http://localhost:8080
           curl -fsS $BASE/actuator/health | grep '"status":"UP"'
-          curl -fsS $BASE/api/v1/info | grep "ms-pedido"
+          curl -fsS $BASE/api/v1/info | grep "$GIT_SHA"
           test "$(curl -s -o /dev/null -w '%{http_code}' $BASE/api/v1/pedidos)" = "200"
           test "$(curl -s -o /dev/null -w '%{http_code}' $BASE/api/v1/pedidos/999999)" = "404"
       - name: Ver logs si falla
