@@ -103,3 +103,20 @@ jobs:
           sed -i "s|ms-grupo5:latest|ms-grupo5:${GITHUB_SHA}|" k8s/ms-pedido.yaml
           kubectl apply -f k8s/ms-pedido.yaml
           kubectl rollout status deployment/ms-pedido -n ms-pedido --timeout=300s
+
+  smoke-test:
+    name: Pruebas de humo en EKS
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+      - name: Verificar health
+        run: |
+          aws eks update-kubeconfig --name ms-pedido-eks --region us-east-1
+          kubectl port-forward -n ms-pedido svc/ms-pedido 8080:80 &
+          curl --fail --retry 10 --retry-delay 3 --retry-connrefused http://localhost:8080/actuator/health
