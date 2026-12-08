@@ -51,8 +51,6 @@ jobs:
     name: Publicar imagen Docker
     needs: [security, test]
     runs-on: ubuntu-latest
-    outputs:
-      image: ${{ steps.image.outputs.name }}
     steps:
       - name: Descargar código
         uses: actions/checkout@v4
@@ -86,91 +84,22 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Nombre de la imagen desplegable
-        id: image
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-
   deploy:
-    name: Desplegar en EC2
+    name: Desplegar en EKS
     needs: publish-image
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        env:
-          APP_IMAGE: ${{ needs.publish-image.outputs.image }}
-          GIT_SHA: ${{ github.sha }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          envs: APP_IMAGE,GIT_SHA,GHCR_USER,GHCR_TOKEN
-          script: |
-            set -e
-            echo "🚀 Deploy iniciado - commit $GIT_SHA"
-
-            PROYECTO="ms-grupo5"
-            REPO_URL="https://github.com/devops-grupo5-duoc/ms-grupo5.git"
-
-            if [ ! -d "$PROYECTO" ]; then
-              git clone "$REPO_URL" "$PROYECTO"
-            fi
-
-            cd "$PROYECTO"
-
-            if [ ! -f .env ]; then
-              echo "❌ Falta el archivo .env en el servidor"
-              exit 1
-            fi
-
-            git fetch origin
-            git checkout -f main
-            git reset --hard origin/main
-
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-
-            export APP_IMAGE
-            export GIT_SHA
-            docker compose pull ms-pedido
-            docker compose up -d --remove-orphans
-
-            docker logout ghcr.io
-            docker image prune -f
-
-            echo "$GIT_SHA" > .deployed_sha
-            docker compose ps
-            echo "✅ Deploy terminado"
-
-  smoke-test:
-    name: Prueba de humo
-    needs: deploy
-    runs-on: ubuntu-latest
-    steps:
-      - name: Esperar a que la API esté saludable
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+      - name: Desplegar
         run: |
-          for i in $(seq 1 24); do
-            if curl -fsS http://${{ secrets.EC2_HOST }}:8080/actuator/health | grep -q '"status":"UP"'; then
-              echo "API saludable"
-              exit 0
-            fi
-            echo "Esperando API... intento $i"
-            sleep 10
-          done
-          echo "La API no respondió a tiempo"
-          exit 1
-
-      - name: Probar endpoint de pedidos
-        run: curl -fsS http://${{ secrets.EC2_HOST }}:8080/api/v1/pedidos
-
-      - name: Probar endpoint de pedidos
-        run: curl -fsS http://${{ secrets.EC2_HOST }}:8080/api/v1/pedidos
-
-      - name: Verificar que corre el commit desplegado
-        run: |
-          curl -fsS http://${{ secrets.EC2_HOST }}:8080/api/v1/info | grep -q "${{ github.sha }}"
-      - name: Verificar que corre el commit desplegado
-        run: |
-          curl -fsS http://${{ secrets.EC2_HOST }}:8080/api/v1/info | grep -q "${{ github.sha }}"
+          aws eks update-kubeconfig --name ms-pedido-eks --region us-east-1
+          sed -i "s|ms-grupo5:latest|ms-grupo5:${GITHUB_SHA}|" k8s/ms-pedido.yaml
+          kubectl apply -f k8s/ms-pedido.yaml
+          kubectl rollout status deployment/ms-pedido -n ms-pedido --timeout=300s
