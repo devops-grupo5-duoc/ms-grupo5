@@ -1,0 +1,11 @@
+# Gitleaks ignore file
+# These are false positives - placeholder values and variable references, not real secrets
+
+# Empty password placeholder in application.yaml
+#password
+
+# Variable references in docker-compose.yml (not hardcoded secrets)
+# MYSQL_PASSWORD, MYSQL_USER, MYSQL_ROOT_PASSWORD are expected as environment variables
+
+# Placeholder passwords in .env.example - must be replaced before production
+# .env.example
