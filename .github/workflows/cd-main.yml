@@ -68,6 +68,8 @@ jobs:
           curl -fsS $BASE/api/v1/info | grep "$GIT_SHA"
           test "$(curl -s -o /dev/null -w '%{http_code}' $BASE/api/v1/pedidos)" = "200"
           test "$(curl -s -o /dev/null -w '%{http_code}' $BASE/api/v1/pedidos/999999)" = "404"
+      - name: Aplicar manifest de Istio
+        run: kubectl apply -f k8s/istio.yaml
       - name: Ver logs si falla
         if: failure()
         run: docker compose logs
@@ -135,6 +137,7 @@ jobs:
           aws eks update-kubeconfig --name ms-pedido-eks --region us-east-1
           sed -i "s|ms-grupo5:latest|ms-grupo5:${GITHUB_SHA}|" k8s/ms-pedido.yaml
           kubectl apply -f k8s/ms-pedido.yaml
+          kubectl apply -f k8s/istio.yaml
           kubectl set env deployment/ms-pedido -n ms-pedido APP_VERSION=${GITHUB_SHA}
           kubectl rollout status deployment/ms-pedido -n ms-pedido --timeout=300s
 

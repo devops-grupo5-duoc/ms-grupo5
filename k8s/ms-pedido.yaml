@@ -79,6 +79,7 @@ spec:
     metadata:
       labels:
         app: ms-pedido
+        version: v1
     spec:
       imagePullSecrets:
         - name: ghcr-secret
