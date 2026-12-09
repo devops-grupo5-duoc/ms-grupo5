@@ -30,3 +30,12 @@ spec:
             host: ms-pedido
             port:
               number: 80
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: ms-pedido
+spec:
+  mtls:
+    mode: STRICT
