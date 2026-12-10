@@ -1,6 +1,6 @@
 # ---------- Etapa 1: build ----------
 # Compila el proyecto con Maven y JDK 21
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:24-jdk AS build
 
 WORKDIR /app
 
@@ -33,7 +33,7 @@ COPY --from=test /app/target/site/jacoco/ /jacoco/
 
 # ---------- Etapa 4: runtime ----------
 # Imagen final liviana con JRE 21 Alpine y usuario no root
-FROM eclipse-temurin:21-jre-alpine AS runtime
+FROM eclipse-temurin:25-jre-alpine AS runtime
 
 WORKDIR /app
 
