@@ -1,15 +1,141 @@
-
 # MS Pedido
 
-Microservicio desarrollado con Java 21, Spring Boot y Maven para la gestión de pedidos. El repositorio utiliza GitFlow y GitHub Actions para automatizar pruebas, análisis de seguridad, construcción de imágenes Docker y despliegue.
+Microservicio de gestión de pedidos desarrollado con Java 21, Spring Boot y Maven. El repositorio automatiza todo el ciclo de vida del software con GitHub Actions: control de versiones con GitFlow, pruebas automatizadas, análisis de calidad y seguridad, construcción de imágenes Docker, despliegue continuo en Kubernetes (Amazon EKS) con Istio, y monitoreo con AWS CloudWatch.
 
 ## Integrantes
 
 - Antonella Castillo
-- Pedro Lopez
-- Eduardo Fernandez
+- Pedro López
+- Eduardo Fernández
 
-## Convenciones de commits
+## Índice
+
+1. [Estrategia de ramificación](#1-estrategia-de-ramificación)
+2. [Convenciones del repositorio](#2-convenciones-del-repositorio)
+3. [Pipelines CI/CD](#3-pipelines-cicd)
+4. [Contenedores y orquestación](#4-contenedores-y-orquestación)
+5. [Seguridad y calidad](#5-seguridad-y-calidad)
+6. [Monitoreo, logging y métricas](#6-monitoreo-logging-y-métricas)
+7. [Cumplimiento y auditoría](#7-cumplimiento-y-auditoría)
+8. [Configuración requerida en GitHub y AWS](#8-configuración-requerida-en-github-y-aws)
+9. [Evidencias por indicador](#9-evidencias-por-indicador)
+10. [Uso de inteligencia artificial](#10-uso-de-inteligencia-artificial)
+
+---
+
+## 1. Estrategia de ramificación
+
+### Modelos de ramificación considerados
+
+| Modelo | Cómo funciona | Cuándo conviene | Limitaciones |
+| --- | --- | --- | --- |
+| **Git Flow** | Dos ramas permanentes: `main` (producción) y `develop` (integración). Ramas temporales `feature/*`, `release/*` y `hotfix/*`. | Equipos que entregan versiones planificadas y necesitan separar lo que está en producción de lo que está en desarrollo. | Más ramas y más merges; si las ramas viven mucho tiempo aparecen conflictos. |
+| **GitHub Flow** | Una sola rama permanente (`main`). Cada cambio sale en una rama corta, se revisa en un PR y al fusionar se despliega. | Equipos que despliegan varias veces al día con pruebas automáticas muy completas. | No hay una rama de integración: todo lo que entra a `main` va a producción. |
+| **Trunk-Based Development** | Todos integran en `main` (el *trunk*) varias veces al día, con ramas de horas o sin ramas. Las funciones incompletas se ocultan con *feature flags*. | Equipos con mucha experiencia, CI muy rápida y alta cobertura de pruebas. | Exige disciplina y *feature flags*; un error llega rápido a todos. |
+| **GitLab Flow** | GitHub Flow + ramas de entorno (`staging`, `production`) por donde se "promueve" el código. | Cuando hay varios ambientes y se quiere ver qué versión hay en cada uno. | Más ramas de entorno que mantener sincronizadas. |
+
+### Modelo elegido: Git Flow adaptado
+
+El proyecto usa **Git Flow adaptado** al tamaño del equipo (3 integrantes):
+
+| Rama | Tipo | Propósito | Se crea desde | Se fusiona en |
+| --- | --- | --- | --- | --- |
+| `main` | Permanente | Versión estable. Cada push ejecuta el **CD** y despliega en producción (EKS). | — | — |
+| `develop` | Permanente | Integración del trabajo del equipo. Cada push ejecuta **CI**, seguridad y cumplimiento. | `main` | `main` (por PR) |
+| `feature/*` | Temporal | Nueva funcionalidad o mejora (ej. `feature/istio`, `feature/pruebas-aceptacion`). | `develop` | `develop` (por PR) |
+| `hotfix/*` | Temporal | Corrección urgente de producción (ej. `hotfix/revertir-pr40`). | `main` | `main` y luego `develop` |
+| `fix/*`, `docs/*`, `test/*`, `ci/*`, `chore/*` | Temporal | Correcciones no urgentes, documentación, pruebas, pipelines y mantenimiento. | `develop` | `develop` (por PR) |
+| `dependabot/*` | Temporal (automática) | PRs de Dependabot con actualizaciones de dependencias. | `develop` | `develop` (por PR) |
+
+No se usan ramas `release/*` porque el equipo publica directamente desde `develop` a `main` con un PR; ese PR cumple el rol de "release".
+
+Razones de la elección (basadas en cómo trabaja el equipo):
+
+- **`main` siempre desplegable:** como cada push a `main` despliega en EKS, se necesita una rama separada (`develop`) donde integrar y probar sin afectar producción.
+- **Trabajo en paralelo:** cada integrante trabaja en su `feature/*` y los conflictos se resuelven en `develop`, no en producción.
+- **Correcciones urgentes sin arrastrar trabajo a medias:** `hotfix/*` sale de `main`, así que una corrección no lleva funcionalidades que aún no están listas. Se usó en `hotfix/revertir-pr40`.
+- **Controles distintos por rama:** los PR a `main` solo se aceptan desde `develop` o `hotfix/*` (`control-pr-main.yml`) y los PR a `develop` deben venir de ramas con formato `tipo/descripcion` (`control-pr-develop.yml`).
+
+GitHub Flow o Trunk-Based harían que cada merge llegue directo a producción. Eso exige pruebas muy completas y *feature flags*, que este proyecto no tiene, por eso no se eligieron.
+
+```mermaid
+gitGraph
+  commit id: "inicio"
+  branch develop
+  checkout develop
+  commit id: "base"
+  branch feature/istio
+  checkout feature/istio
+  commit id: "feat(istio): gateway"
+  commit id: "feat(istio): mtls"
+  checkout develop
+  merge feature/istio id: "PR feature → develop"
+  checkout main
+  merge develop id: "PR develop → main (CD)"
+  branch hotfix/correccion
+  checkout hotfix/correccion
+  commit id: "fix: corrección urgente"
+  checkout main
+  merge hotfix/correccion id: "PR hotfix → main"
+  checkout develop
+  merge main id: "sincronizar develop"
+```
+
+### Flujo de trabajo colaborativo (comandos Git)
+
+**Nueva funcionalidad (`feature`):**
+
+```bash
+git clone https://github.com/devops-grupo5-duoc/ms-grupo5.git
+cd ms-grupo5
+git switch develop
+git pull origin develop                          # partir de la última versión
+git switch -c feature/observabilidad-eft         # rama temporal con la descripción del cambio
+# ... cambios ...
+git add .
+git commit -m "feat(observabilidad): publicar métricas del pipeline en CloudWatch"
+git push -u origin feature/observabilidad-eft
+# En GitHub: Pull Request feature/observabilidad-eft → develop
+#   - corren CI, seguridad, cumplimiento y control de PR
+#   - un compañero revisa y aprueba (CODEOWNERS)
+#   - se fusiona y se borra la rama
+```
+
+**Paso a producción (`develop` → `main`):**
+
+```bash
+# En GitHub: Pull Request develop → main con descripción de los cambios
+# Al fusionar, el push a main ejecuta CD - Main y espera aprobación del environment "production"
+```
+
+**Corrección urgente (`hotfix`):**
+
+```bash
+git switch main
+git pull origin main
+git switch -c hotfix/descripcion-del-error
+git commit -am "fix(pedidos): corregir validación de estado"
+git push -u origin hotfix/descripcion-del-error
+# PR hotfix/... → main (se despliega) y luego main → develop para no perder la corrección
+```
+
+### Trazabilidad del código
+
+Cada cambio se puede seguir desde que se escribe hasta que corre en producción:
+
+```text
+Issue / PR (#N) → commits (Conventional Commits) → ejecución de GitHub Actions (run ID)
+  → imagen Docker etiquetada con el SHA del commit (GHCR y Docker Hub)
+  → Deployment de Kubernetes anotado con "commit <SHA> - run <ID>" (kubectl rollout history)
+  → /api/v1/info en producción responde con el mismo SHA (lo comprueba la prueba de humo)
+  → métricas de ese run en CloudWatch
+```
+
+---
+
+## 2. Convenciones del repositorio
+
+### Convenciones de commits
 
 Se utiliza una convención basada en **Conventional Commits**:
 
@@ -28,7 +154,6 @@ Tipos utilizados:
 - `ci`: cambios en los pipelines.
 - `release`: preparación de versiones.
 
-El alcance entre paréntesis puede omitirse en los títulos de Pull Requests dirigidos a `main`, porque el validador actual exige estrictamente `tipo: descripción`.
 
 Se procura escribir asuntos breves, descriptivos, en minúsculas y relacionados con un único cambio. No deben incluirse contraseñas ni secretos en los commits.
 
@@ -41,112 +166,126 @@ test(pedidos): agregar pruebas unitarias del servicio
 docs: documentar pipelines de la entrega 2
 ```
 
-## GitFlow y nombres de ramas
+Los mensajes de commit se validan automáticamente en cada PR (`cumplimiento.yml` → *Convención de commits*). Cuando el cambio lo necesita, el cuerpo del commit explica el porqué de la decisión y de la configuración.
 
-El proyecto utiliza `main` como rama estable y `develop` para integrar los cambios en desarrollo. Las ramas `feature/*` se crean para cambios funcionales; `hotfix/*` se utiliza para correcciones urgentes sobre la versión estable.
-
-También se usan ramas de trabajo descriptivas, por ejemplo `docs/*`, `test/*`, `refactor/*` o `chore/*`. Esta es una adaptación de GitFlow al tamaño y necesidades del equipo.
-
-Convención:
+### Nombres de ramas
 
 ```text
 tipo/descripcion-corta
 ```
 
-Ejemplos:
+Ejemplos: `feature/kubernetes-eks`, `feature/pruebas-aceptacion`, `hotfix/revertir-pr40`, `fix/ci-gitleaks-y-validacion-pr`, `docs/actualizar-readme-ep2`. Siempre en minúsculas, con guiones y describiendo el cambio. `control-pr-develop.yml` rechaza los PR a `develop` cuyo origen no tenga este formato.
 
-```text
-feature/crear-pedido
-hotfix/validacion-sucursal
-docs/actualizar-readme-ep2
-```
+### Pull Requests y revisión
 
-### Flujo de colaboración
+- Todo cambio entra por **Pull Request**; nadie hace push directo a `main` ni a `develop` (protección de ramas, ver sección 8).
+- La plantilla `.github/pull_request_template.md` pide: qué cambia, por qué, cómo se probó y un checklist (rama correcta, commits, pipelines en verde, sin secretos).
+- `.github/CODEOWNERS` define quién revisa cada parte; GitHub pide su aprobación antes de fusionar.
+- Un PR solo se fusiona con los checks en verde: CI, seguridad (Snyk, SonarCloud), escaneo de secretos (Gitleaks), cumplimiento y control de PR.
+- La revisión considera funcionalidad, manejo de errores, pruebas, claridad del código, ausencia de credenciales y compatibilidad con el resto del microservicio.
+- Se prefieren PRs pequeños y de un solo tema; las ramas temporales se borran después del merge.
 
-1. Crear una rama de trabajo a partir de `develop`, o de `main` cuando se trate de un `hotfix`.
-2. Realizar los cambios y registrarlos con commits descriptivos.
-3. Ejecutar pruebas y revisar los archivos modificados.
-4. Subir la rama y abrir un Pull Request.
-5. Revisar comentarios y resultados de GitHub Actions antes de fusionar.
-6. Integrar las ramas de trabajo a `develop`; los cambios para la versión estable llegan a `main` desde `develop` o `hotfix/*`.
+### Enfoque ágil
 
-El workflow `control-pr-develop.yml` comprueba que el origen de los Pull Requests a `develop` tenga un nombre permitido. El workflow `control-pr-main.yml` exige que el origen sea `develop` o `hotfix/*`, que el título tenga un prefijo válido seguido de dos puntos y que la descripción no esté vacía.
+El trabajo se organiza en iteraciones cortas (una por evaluación). Cada tarea se trabaja en su propia rama y se integra rápido a `develop`, con retroalimentación inmediata de los pipelines y de la revisión de los compañeros. Los fallos de los pipelines generan Issues automáticos (`notify-on-failure.yml`), que funcionan como tareas pendientes del equipo.
 
-La revisión de cambios considera funcionalidad, manejo de errores, pruebas, claridad del código, ausencia de credenciales y compatibilidad con el resto del microservicio.
+---
 
-## Pipelines implementados
+## 3. Pipelines CI/CD
 
-Los archivos están en `.github/workflows/`. Se describen aquí sus eventos y pasos reales, diferenciando la configuración de los resultados observados.
+Los workflows están en `.github/workflows/`:
 
-| Archivo | Activación | Función |
+| Archivo | Se activa con | Qué hace |
 | --- | --- | --- |
-| `ci-develop.yml` | `push` a `develop`; Pull Requests a `develop` y `main` | Ejecutar Maven y validar el sistema con Docker Compose. |
-| `security-pipeline.yml` | `push` y Pull Requests a `develop`/`main`; llamado desde otro workflow | Ejecutar Snyk y SonarCloud. |
-| `cd-main.yml` | `push` a `main` o ejecución manual | Verificar, construir y publicar imagen, desplegar en EC2 y ejecutar pruebas de humo. |
-| `control-pr-develop.yml` | Pull Requests hacia `develop` | Validar el nombre de la rama de origen. |
-| `control-pr-main.yml` | Pull Requests hacia `main` | Validar origen, título y descripción. |
-| `notify-on-failure.yml` | Finalización de ciertos workflows | Intentar registrar un Issue cuando concluyen con error. |
+| `ci-develop.yml` (**CI**) | push a `develop`; PR a `develop` y `main` | Pruebas unitarias **dentro del contenedor** + integración con Docker Compose. |
+| `security-pipeline.yml` | push y PR a `develop`/`main`; lo llama el CD | Snyk (dependencias) y SonarCloud (análisis estático + cobertura + Quality Gate). |
+| `secret-scan.yml` | push a `develop`; PR a `develop`/`main` | Gitleaks: busca contraseñas o tokens en todo el historial. |
+| `cumplimiento.yml` | push a `develop`; PR a `develop`/`main`; semanal; manual | Auditoría de configuración (Trivy), SBOM, licencias y convención de commits. |
+| `cd-main.yml` (**CD**) | push a `main`; manual | Seguridad → pruebas en contenedor → aceptación → build + Trivy + publicación → despliegue en EKS → pruebas de humo → métricas a CloudWatch. |
+| `observabilidad.yml` | manual; cambios en `observabilidad/` en `main` | Instala Container Insights (CloudWatch) y Prometheus, Grafana y Kiali de Istio en EKS. |
+| `control-pr-develop.yml` | PR a `develop` | Valida el nombre de la rama de origen. |
+| `control-pr-main.yml` | PR a `main` | Valida que el origen sea `develop` o `hotfix/*` y que el PR tenga descripción. |
+| `notify-on-failure.yml` | cuando termina cualquiera de los anteriores | Si falló, crea (o comenta) un Issue de alerta. |
+| `dependabot.yml` | semanal | PRs automáticos para actualizar dependencias de Maven, Docker y Actions. |
 
-### Integración continua: `ci-develop.yml`
+### CD - Main paso a paso
 
-El trabajo **Compilar y probar** descarga el código, configura Eclipse Temurin 21, habilita Maven Wrapper y ejecuta:
-
-```bash
-./mvnw -B verify
+```mermaid
+flowchart LR
+  A[push a main] --> S[Seguridad<br/>Snyk + SonarCloud]
+  A --> T[Pruebas unitarias<br/>en contenedor + JaCoCo]
+  T --> AC[Pruebas de aceptación<br/>Docker Compose]
+  S --> P
+  AC --> P[Build imagen<br/>+ escaneo Trivy<br/>+ publicar GHCR/Docker Hub]
+  P --> D{Aprobación<br/>environment production}
+  D --> K[Despliegue en EKS<br/>kubectl apply + rollout]
+  K --> H[Pruebas de humo<br/>health + SHA + latencia]
+  H --> M[Métricas a CloudWatch<br/>dashboard + alarmas]
+  S -. falla .-> X[Se detiene:<br/>no se publica ni despliega]
+  P -. vulnerabilidad crítica .-> X
 ```
 
-Los reportes de pruebas (`target/surefire-reports`) se publican como artefactos, incluso cuando las pruebas fallan.
+1. **Seguridad:** reutiliza `security-pipeline.yml`. Snyk falla con vulnerabilidades altas o críticas; SonarCloud espera el Quality Gate.
+2. **Pruebas unitarias en contenedor:** construye la etapa `test` del `Dockerfile` (ejecuta `mvnw test` dentro del contenedor) y extrae los reportes de JUnit y JaCoCo. Calcula pruebas, fallidas y % de cobertura.
+3. **Pruebas de aceptación:** levanta la app y MySQL con Docker Compose y prueba la API real: health `UP`, `/api/v1/info` con el SHA del commit, `200` en `/api/v1/pedidos`, `404` en un pedido inexistente y métricas en `/actuator/prometheus`.
+4. **Publicar imagen:** solo si 1, 2 y 3 pasaron (`needs`). Construye la imagen, la escanea con **Trivy** y, si no hay vulnerabilidades críticas, la publica en **GHCR** y **Docker Hub** con las etiquetas `<SHA>` y `latest`.
+5. **Despliegue en EKS:** usa el *environment* `production`, que exige la aprobación de un revisor. Cambia la imagen del manifiesto por la del SHA, aplica `k8s/ms-pedido.yaml` y `k8s/istio.yaml`, anota el deployment con el commit y espera el `rollout`.
+6. **Pruebas de humo:** contra producción comprueba health, que `/api/v1/info` responda el SHA desplegado y mide la latencia.
+7. **Métricas:** corre siempre (`if: always()`), aunque algo falle, y publica los resultados en CloudWatch (sección 6).
 
-Si el trabajo anterior es exitoso, **Integración con Docker Compose** crea un `.env` temporal exclusivo del entorno de CI, valida `docker-compose.yml`, construye y levanta los servicios, espera que `/actuator/health` responda con estado `UP` y consulta `/api/v1/pedidos`. Al terminar, ejecuta la limpieza de los contenedores temporales.
+Si cualquier paso falla, los siguientes no se ejecutan y producción se queda con la versión anterior. El fallo genera un Issue de alerta y queda registrado en las métricas de CloudWatch.
 
-### Pruebas automatizadas
+---
 
-La rama `develop` incluye `src/test/java/com/example/ms_pedido/service/PedidoServiceTest.java`, con ocho pruebas unitarias del servicio de pedidos. Comprueban consultas, creación, actualización parcial, eliminación y comportamiento ante registros inexistentes. También existe la prueba de contexto de Spring Boot.
+## 4. Contenedores y orquestación
 
-La ejecución del workflow **CI #42**, correspondiente al commit `0ed9043` en `develop`, terminó en estado **Success**: `Compilar y probar` e `Integración con Docker Compose` fueron exitosos. En ese ciclo se registraron nueve pruebas exitosas, sin fallos ni errores.
+### Dockerfile (multi-stage)
 
-**Estado de ramas al preparar esta entrega:** las ocho pruebas adicionales permanecen en `develop`. Su incorporación posterior a `main` mediante el PR #40 fue revertida mediante un `hotfix`; por tanto, no debe afirmarse que el archivo `PedidoServiceTest.java` existe actualmente en `main`.
+| Etapa | Imagen base | Para qué |
+| --- | --- | --- |
+| `build` | `eclipse-temurin:21-jdk` | Descarga dependencias (capa en caché mientras no cambie `pom.xml`) y compila el JAR. |
+| `test` | (la de `build`) | Ejecuta las pruebas unitarias dentro del contenedor. Solo se construye cuando se pide (`--target test`). |
+| `test-reports` | `scratch` | Contiene solo los reportes de pruebas y cobertura, para sacarlos del contenedor. |
+| `runtime` | `eclipse-temurin:21-jre-alpine` | Imagen final: solo el JRE y el JAR. Usuario sin privilegios con UID numérico `10001`, `HEALTHCHECK` incluido. |
 
-### Calidad y seguridad: `security-pipeline.yml`
+Buenas prácticas aplicadas: imagen final liviana (sin JDK, Maven ni código fuente), usuario no root, `.dockerignore` para no copiar archivos innecesarios ni secretos, caché de capas y en CI/CD (`type=gha`), y etiquetas por SHA para trazabilidad.
 
-El trabajo **Snyk Security Scan** configura Java 21, instala Snyk y examina las dependencias declaradas en `pom.xml`:
+Ejecutar las pruebas en contenedor de forma local:
 
 ```bash
-snyk test --file=pom.xml --severity-threshold=high --json-file-output=snyk-report.json
+docker build --target test .
+# o extraer los reportes a la carpeta reportes/
+docker buildx build --target test-reports --output type=local,dest=reportes .
 ```
 
-Un hallazgo no exceptuado de severidad alta o crítica puede provocar que este paso falle. El reporte JSON se intenta publicar como artefacto aunque el análisis falle. El repositorio también contiene un archivo `.snyk` con una excepción temporal para una vulnerabilidad transitiva; esa excepción debe revisarse periódicamente y no equivale a que no existan riesgos.
+### Kubernetes (Amazon EKS) — `k8s/ms-pedido.yaml`
 
-El trabajo **SonarCloud Analysis** depende del resultado de Snyk. Ejecuta el análisis mediante Maven y espera la evaluación del *Quality Gate* (`sonar.qualitygate.wait=true`). Que el análisis termine correctamente no significa, por sí solo, que exista cobertura de pruebas importada a SonarCloud.
+| Recurso | Configuración |
+| --- | --- |
+| `Namespace ms-pedido` | Con `istio-injection: enabled`: cada pod de la app recibe el sidecar de Istio. |
+| `Deployment mysql` + `Service` | Base de datos con credenciales en el Secret `mysql-secret` y `readinessProbe`. Excluida del sidecar de Istio. |
+| `Deployment ms-pedido` | 2 réplicas, **rolling update sin caída** (`maxSurge: 1`, `maxUnavailable: 0`), `startupProbe`, `readinessProbe` y `livenessProbe` sobre Actuator, *requests* y *limits* de CPU/memoria, y contenedor endurecido (no root, disco de solo lectura, sin escalada de privilegios, sin *capabilities*, `seccomp`). |
+| `Service ms-pedido` | Balancea el tráfico entre los pods (puerto `http` 80 → 8080). |
+| `HorizontalPodAutoscaler` | **Autoscaling** de 2 a 5 pods cuando la CPU pasa el 70 % o la memoria el 80 %. Para bajar espera 5 minutos estable. |
+| `PodDisruptionBudget` | **Disponibilidad:** siempre queda al menos 1 pod atendiendo durante mantenciones del clúster. |
 
-Además, en la configuración de seguridad del repositorio se habilitaron **Dependabot alerts** y **Dependabot security updates** para detectar vulnerabilidades conocidas en dependencias y proponer actualizaciones cuando hay una corrección disponible. En la comprobación realizada no había alertas abiertas. Las actualizaciones periódicas de versiones mediante `dependabot.yml` no estaban configuradas.
+### Istio — `k8s/istio.yaml`
 
-### Construcción, publicación y despliegue: `cd-main.yml`
+| Recurso | Para qué |
+| --- | --- |
+| `Gateway` | Entrada del tráfico externo por el Istio Ingress Gateway. |
+| `VirtualService` | Ruteo hacia `ms-pedido` con *timeout* de 10 s y reintentos solo ante fallas de conexión (no duplica pedidos). |
+| `DestinationRule` | **Balanceo de carga** `LEAST_REQUEST`, límite de conexiones y *circuit breaker* (saca del balanceo un pod que responde 5 errores 5xx seguidos). |
+| `PeerAuthentication` | **mTLS STRICT:** todo el tráfico entre pods va cifrado y autenticado. |
+| `AuthorizationPolicy` | Bloquea `/actuator/prometheus` y `/actuator/metrics` desde Internet; solo se consultan dentro del clúster. |
 
-El workflow **CD - Main** se activa al hacer `push` a `main` o manualmente mediante `workflow_dispatch`. Sus trabajos son:
+Istio además genera **métricas de red** de cada petición (tráfico, errores, latencia por servicio) que se ven en Prometheus, Grafana y Kiali (sección 6).
 
-1. **Seguridad:** reutiliza `security-pipeline.yml`.
-2. **Pruebas unitarias:** ejecuta `./mvnw -B verify` y publica los reportes.
-3. **Publicar imagen Docker:** tras superar seguridad y pruebas, construye la imagen con Docker Buildx y la publica en GitHub Container Registry (`ghcr.io`). La etiqueta utiliza el SHA del commit y también `latest`.
-4. **Desplegar en EC2:** abre una conexión SSH con las credenciales guardadas en GitHub Secrets, obtiene el estado de `main`, inicia sesión en GHCR y utiliza `docker compose pull ms-pedido` y `docker compose up -d --remove-orphans` para actualizar los contenedores.
-5. **Prueba de humo:** espera que la API responda correctamente en `/actuator/health`, consulta `/api/v1/pedidos` y comprueba mediante `/api/v1/info` que se esté ejecutando el SHA esperado.
+### Docker Compose
 
-La configuración utiliza los secretos `EC2_HOST`, `EC2_USER` y `EC2_SSH_KEY` para la conexión; los valores secretos no deben incluirse en el repositorio ni en la documentación.
+Se usa para desarrollo local y para las pruebas de integración y aceptación en los pipelines. Levanta MySQL y la app en una red propia, con *healthchecks*, `depends_on: service_healthy`, límites de memoria/CPU y volumen persistente para los datos.
 
-**Trazabilidad:** los Pull Requests identifican los cambios y revisiones; cada ejecución de GitHub Actions queda asociada a una rama y un commit; la imagen Docker se etiqueta con el SHA y el despliegue comprueba el commit publicado.
-
-**Resultados y limitaciones conocidas:** existe evidencia de una ejecución anterior exitosa del despliegue. Sin embargo, un intento posterior relacionado con el PR #40 falló antes de conectarse al servidor EC2 por un tiempo de espera agotado en SSH (`puerto 22`). Este fallo de conectividad no demuestra un error del código, pero tampoco permite afirmar que ese último despliegue se completó. El workflow de notificación también registró anteriormente un fallo de permisos (`403`) al intentar crear un Issue; las ejecuciones posteriores omitidas (*skipped*) no acreditan que esa autorización se haya corregido.
-
-## Contenerización con Docker
-
-El `Dockerfile` utiliza una construcción en dos etapas:
-
-1. **Build:** `eclipse-temurin:21-jdk`, Maven Wrapper y empaquetado del JAR sin repetir pruebas dentro de la imagen.
-2. **Runtime:** `eclipse-temurin:21-jre-alpine`; copia el JAR, expone el puerto `8080` y ejecuta la aplicación con un usuario sin privilegios de administrador.
-
-Esta separación permite usar una imagen de ejecución más liviana que la imagen de compilación. Las pruebas se realizan en los trabajos de CI/CD antes de publicar la imagen.
-
-## Ejecución local y orquestación con Docker Compose
+### Ejecución local con Docker Compose
 
 El proyecto define dos servicios en `docker-compose.yml`:
 
@@ -155,13 +294,13 @@ El proyecto define dos servicios en `docker-compose.yml`:
 
 Ambos servicios comparten la red `ms-pedido-network`. El servicio de la aplicación puede utilizar una imagen construida localmente o una imagen publicada en GHCR mediante la variable `APP_IMAGE`.
 
-### Requisitos
+#### Requisitos
 
 - Docker Desktop o Docker Engine con Docker Compose.
 - Repositorio descargado.
 - Variables de entorno configuradas.
 
-### Archivo `.env`
+#### Archivo `.env`
 
 En PowerShell, desde la raíz del proyecto:
 
@@ -181,7 +320,7 @@ Editar `.env` con contraseñas propias. Las variables son:
 
 `.env` no debe subirse al repositorio y está contemplado en `.gitignore`.
 
-### Construcción e inicio
+#### Construcción e inicio
 
 ```powershell
 docker compose up --build -d
@@ -189,7 +328,7 @@ docker compose up --build -d
 
 El comando construye el microservicio con el Dockerfile y levanta los dos servicios en segundo plano.
 
-### Comprobaciones
+#### Comprobaciones
 
 ```powershell
 docker compose ps
@@ -206,7 +345,7 @@ http://localhost:8080/api/v1/pedidos
 
 Si `APP_PORT=8081`, las rutas locales pasan a utilizar el puerto `8081`; dentro del contenedor Spring Boot sigue atendiendo en `8080`.
 
-### Persistencia y detención
+#### Persistencia y detención
 
 El volumen `mysql_data` conserva los datos cuando se detienen o recrean los contenedores, mientras el volumen no se elimine.
 
@@ -222,34 +361,188 @@ docker compose up -d
 
 No utilizar `docker compose down -v` si se requiere conservar la información, ya que elimina los volúmenes asociados.
 
-### Problemas frecuentes
+#### Problemas frecuentes
 
 - **Puerto ocupado:** cambiar `APP_PORT` y recrear el contenedor.
 - **Docker detenido:** iniciar Docker Desktop o el servicio Docker.
 - **Error de MySQL:** revisar el estado y los registros del contenedor.
 - **Cambio de contraseñas:** modificar `.env` no actualiza automáticamente los usuarios ya creados en un volumen de MySQL existente.
-- **Despliegue SSH con timeout:** comprobar el estado de EC2 y la conectividad antes de volver a ejecutar un despliegue.
+- **Credenciales de AWS vencidas:** en AWS Academy el `AWS_SESSION_TOKEN` dura una sesión del laboratorio. Si `deploy` falla con `ExpiredToken`, se actualizan los secretos `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION_TOKEN` y se vuelve a ejecutar el workflow.
 
-## Evidencias para la Entrega 2
 
-| Indicador | Evidencia disponible o por comprobar |
+---
+
+## 5. Seguridad y calidad
+
+| Control | Herramienta | Dónde | Qué bloquea |
+| --- | --- | --- | --- |
+| Vulnerabilidades en dependencias | **Snyk** | `security-pipeline.yml` | Falla con severidad **alta o crítica** (`--severity-threshold=high`). Excepciones justificadas y con vencimiento en `.snyk`. |
+| Análisis estático y cobertura | **SonarCloud** | `security-pipeline.yml` (en cada PR a `main` y `develop`) | Falla si no pasa el **Quality Gate** (`sonar.qualitygate.wait=true`). Recibe la cobertura de JaCoCo. |
+| Vulnerabilidades en la imagen | **Trivy** | `cd-main.yml` → `publish-image` | No publica la imagen si tiene vulnerabilidades **críticas** con parche disponible. Excepciones en `.trivyignore`. |
+| Secretos en el código | **Gitleaks** | `secret-scan.yml` | Falla si encuentra contraseñas o tokens en el historial. Falsos positivos revisados en `.gitleaksignore`. |
+| Dependencias desactualizadas | **Dependabot** | `.github/dependabot.yml` + alertas del repositorio | Abre PRs semanales a `develop` (Maven, imagen Docker y Actions). |
+| Configuración insegura | **Trivy config** | `cumplimiento.yml` | Revisa `Dockerfile` y manifiestos de Kubernetes; falla con hallazgos críticos. |
+| Variables protegidas | **GitHub Secrets** | todos los workflows | Tokens y credenciales cifrados; nunca están en el código y se enmascaran (`***`) en los logs. |
+| Permisos mínimos | `permissions:` en cada workflow | todos los workflows | El `GITHUB_TOKEN` solo tiene los permisos que cada workflow necesita. |
+| Tráfico cifrado | **Istio mTLS STRICT** | `k8s/istio.yaml` | Rechaza tráfico sin cifrar entre pods. |
+
+Secretos usados: `SNYK_TOKEN`, `SONAR_TOKEN`, `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` y, opcional, `ALERT_EMAIL`.
+
+### Pruebas automatizadas
+
+| Tipo | Qué prueba | Dónde corre |
+| --- | --- | --- |
+| Unitarias (JUnit 5 + Mockito) | `PedidoServiceTest`: consultas, creación, actualización parcial, eliminación y casos de error. | Dentro del contenedor (etapa `test`) en CI y CD. |
+| Contexto (Spring Boot + H2) | `MsPedidoApplicationTests`: la aplicación arranca con su configuración. | Igual que las unitarias. |
+| Integración (Docker Compose) | App + MySQL reales levantados juntos. | `ci-develop.yml`. |
+| Aceptación | Contrato de la API: health, versión, 200/404 y métricas. Deben pasar **antes** de publicar y desplegar. | `cd-main.yml` → `acceptance`. |
+| Humo (smoke) | Producción responde y corre el SHA correcto. | `cd-main.yml` → `smoke-test`. |
+
+La cobertura se mide con **JaCoCo** y se publica en SonarCloud, en el resumen de cada ejecución de Actions y en CloudWatch.
+
+---
+
+## 6. Monitoreo, logging y métricas
+
+```mermaid
+flowchart LR
+  APP[ms-pedido<br/>Actuator + Micrometer] -->|/actuator/prometheus| PROM[Prometheus]
+  ENVOY[Sidecar Istio] -->|métricas de red| PROM
+  PROM --> GRAF[Grafana<br/>dashboards Istio]
+  PROM --> KIALI[Kiali<br/>mapa de servicios]
+  APP -->|logs JSON stdout| FB[Fluent Bit<br/>Container Insights]
+  FB --> CWL[CloudWatch Logs]
+  NODES[Nodos y pods EKS] --> CI[Container Insights]
+  GHA[GitHub Actions CD] -->|put-metric-data| CWM[CloudWatch Metrics<br/>MsPedido/CICD]
+  CI --> DASH[Dashboard<br/>ms-pedido-devops]
+  CWM --> DASH
+  CWL --> DASH
+  CWM --> ALARM[Alarmas → SNS correo]
+  GHA -->|si falla| ISSUE[Issue de alerta en GitHub]
+```
+
+### En la aplicación
+
+- **Spring Boot Actuator** expone `/actuator/health` (más `/health/liveness` y `/health/readiness` para Kubernetes), `/actuator/info`, `/actuator/metrics` y `/actuator/prometheus`.
+- **Micrometer** publica métricas de la JVM, la base de datos y las peticiones HTTP (cantidad, errores y percentiles de tiempo de respuesta), con las etiquetas `application` y `version` (el SHA desplegado).
+- En Kubernetes los **logs salen en JSON (formato ECS)** para poder filtrarlos por nivel, logger o mensaje en CloudWatch Logs Insights.
+
+### En el clúster
+
+| Herramienta | Qué muestra | Cómo se instala |
+| --- | --- | --- |
+| **CloudWatch Container Insights** | CPU, memoria, pods en ejecución y reinicios por pod; recoge los **logs** de todos los contenedores (Fluent Bit) en `/aws/containerinsights/ms-pedido-eks/application`. | `observabilidad.yml` (addon `amazon-cloudwatch-observability` de EKS). |
+| **Prometheus (Istio)** | Métricas de Istio (tráfico, errores 5xx, latencia) y de la app. | `observabilidad.yml`. |
+| **Grafana (Istio)** | Dashboards de la malla y de cada servicio. | `observabilidad.yml`. |
+| **Kiali** | Mapa del tráfico entre servicios en tiempo real, estado de mTLS y errores. | `observabilidad.yml`. |
+
+Para abrirlas: `kubectl port-forward -n istio-system svc/kiali 20001:20001` (o `svc/grafana 3000:3000`, `svc/prometheus 9090:9090`).
+
+### Métricas del proceso CI/CD en CloudWatch
+
+El job `metricas` de `cd-main.yml` publica en el namespace `MsPedido/CICD` en cada ejecución, falle o no:
+
+| Métrica | Para qué sirve (decisión técnica) |
 | --- | --- |
-| IE1 — Contenedores | `Dockerfile`, `docker-compose.yml` y construcción automatizada en `cd-main.yml`. |
-| IE2 — Pruebas | `PedidoServiceTest.java` en `develop`, reportes Maven y ejecución exitosa CI #42 del commit `0ed9043`. |
-| IE3 — Seguridad | `security-pipeline.yml`, resultados Snyk y SonarCloud, alertas de Dependabot y configuración de bloqueo por severidad alta/crítica. |
-| IE4 — Despliegue | `cd-main.yml`, historial de publicación en GHCR, despliegue anterior exitoso y resultado del smoke test; revisar el fallo SSH posterior. |
-| IE5 — Orquestación | `docker-compose.yml`, servicios, healthchecks, límites de recursos y ejecución exitosa de integración con Docker Compose. |
+| `PipelineDuracionSegundos`, `BuildDuracionSegundos` | Detectar si el pipeline se vuelve lento (tiempo de build). |
+| `PruebasTotales`, `PruebasFallidas` | Ver si se rompieron pruebas y si crecen las pruebas con el código. |
+| `CoberturaLineas` (%) | Seguir la tendencia de cobertura; si baja, se agregan pruebas antes de seguir. |
+| `VulnerabilidadesCriticas`, `VulnerabilidadesAltas` | Riesgo de seguridad de la imagen publicada. |
+| `DespliegueExitoso`, `DespliegueFallido` | Tasa de fallos de despliegue (*change failure rate*). |
+| `Disponibilidad`, `LatenciaHealthMs`, `LatenciaPedidosMs` | Si producción responde y qué tan rápido después de cada despliegue. |
 
-Las capturas y resultados deben corresponder a ejecuciones reales. Una ejecución histórica exitosa no implica que la versión más reciente se haya desplegado correctamente.
+El mismo job crea o actualiza:
 
-## Responsabilidades y revisión
+- El **dashboard `ms-pedido-devops`** (definido en `observabilidad/cloudwatch-dashboard.json`). Junta métricas del pipeline, CPU/memoria/pods de Container Insights, una tabla con los últimos errores de los logs y el estado de las alarmas.
+- Tres **alarmas**: `ms-pedido-disponibilidad`, `ms-pedido-despliegue-fallido` y `ms-pedido-vulnerabilidades-criticas`. Si existe el secreto `ALERT_EMAIL`, avisan por correo con Amazon SNS.
 
-Los integrantes del equipo participan en el desarrollo, la revisión de Pull Requests y la verificación de los pipelines. Antes de fusionar cambios se revisan las pruebas, los controles de seguridad y la descripción del Pull Request. Los problemas detectados se registran y se corrigen mediante nuevas ramas o tareas de seguimiento.
+### Alertas
 
-## Uso de inteligencia artificial
+- **GitHub:** `notify-on-failure.yml` crea un Issue con la etiqueta `alerta-pipeline` cuando falla CI, CD, seguridad, secretos, cumplimiento o los controles de PR. Si vuelve a fallar, comenta en el mismo Issue.
+- **AWS:** las alarmas de CloudWatch cambian a estado `ALARM` y notifican por SNS.
 
-Se utilizó ChatGPT como apoyo para comprender errores de Git, GitHub Actions y Docker, organizar verificaciones y mejorar la claridad de la documentación. Las configuraciones, resultados y decisiones que se presenten deben ser comprobados y validados por el equipo. Las justificaciones técnicas finales, conclusiones y reflexiones individuales deben ser escritas por sus integrantes sin asistencia de IA, conforme a la pauta de evaluación.
+---
+
+## 7. Cumplimiento y auditoría
+
+| Control automatizado | Herramienta / archivo | Estándar de referencia |
+| --- | --- | --- |
+| Componentes con vulnerabilidades conocidas | Snyk, Trivy, Dependabot | OWASP Top 10 2021 — A06 *Vulnerable and Outdated Components* |
+| Secretos expuestos | Gitleaks | OWASP Top 10 — A07 *Identification and Authentication Failures*; ISO/IEC 27001 Anexo A 8.24 (uso de criptografía y claves) |
+| Calidad y seguridad del código | SonarCloud (Quality Gate) | OWASP Top 10, CWE; ISO/IEC 25010 (mantenibilidad y fiabilidad) |
+| Configuración segura de contenedores y Kubernetes | Trivy config (`cumplimiento.yml`), `securityContext` del Deployment | CIS Docker / Kubernetes Benchmarks; guía de *hardening* de Kubernetes NSA/CISA |
+| Inventario de software (SBOM) y licencias | Trivy (CycloneDX) | NIST SSDF (SP 800-218) — gestión de componentes de terceros |
+| Control de cambios y segregación de funciones | Protección de ramas, CODEOWNERS, revisión obligatoria en PR, aprobación del environment `production` | ISO/IEC 27001 Anexo A 8.32 (gestión de cambios); NIST SSDF |
+| Trazabilidad / registro de auditoría | Conventional Commits (validados en `cumplimiento.yml`), PRs, historial de Actions, SHA en imagen y despliegue, `kubectl rollout history` | ISO/IEC 27001 Anexo A 8.15 (registros) |
+| Cifrado en tránsito | Istio mTLS STRICT | ISO/IEC 27001 Anexo A 8.24 |
+
+Los resultados de Trivy config se suben a la pestaña **Security → Code scanning** del repositorio. El SBOM queda como artefacto de cada ejecución. La auditoría también corre **una vez por semana** aunque no haya cambios, para detectar vulnerabilidades publicadas después del último commit.
+
+---
+
+## 8. Configuración requerida en GitHub y AWS
+
+Estas políticas se configuran en la interfaz de GitHub (un administrador del repositorio):
+
+**Protección de ramas** (*Settings → Branches → Add branch ruleset*), para `main` y `develop`:
+
+- *Require a pull request before merging*, con **1 aprobación** como mínimo y *Require review from Code Owners*.
+- *Dismiss stale approvals when new commits are pushed*.
+- *Require status checks to pass*: `Compilar y probar (en contenedor)`, `Integración con Docker Compose`, `Snyk Security Scan`, `SonarCloud Analysis`, `Gitleaks` y `Auditoría de configuración (Dockerfile y Kubernetes)`.
+- *Block force pushes* y *Restrict deletions*.
+
+**Aprobación de despliegues** (*Settings → Environments → production*):
+
+- *Required reviewers*: al menos un integrante. El job `deploy` queda en pausa hasta que alguien lo aprueba en Actions.
+- *Deployment branches*: solo `main`.
+
+**Secretos** (*Settings → Secrets and variables → Actions*): los listados en la sección 5. En AWS Academy las credenciales de AWS se renuevan en cada sesión del laboratorio.
+
+**Preparación única del clúster EKS** (`ms-pedido-eks`, `us-east-1`):
+
+```bash
+aws eks update-kubeconfig --name ms-pedido-eks --region us-east-1
+kubectl apply -f k8s/ms-pedido.yaml        # crea el namespace
+kubectl create secret generic mysql-secret -n ms-pedido \
+  --from-literal=MYSQL_DATABASE=ms_pedido --from-literal=MYSQL_USER=appuser \
+  --from-literal=MYSQL_PASSWORD='<clave>' --from-literal=MYSQL_ROOT_PASSWORD='<clave-root>'
+kubectl create secret docker-registry ghcr-secret -n ms-pedido \
+  --docker-server=ghcr.io --docker-username='<usuario>' --docker-password='<token con read:packages>'
+# Después: Actions → "Observabilidad (instalación en EKS)" → Run workflow
+```
+
+
+---
+
+## 9. Evidencias por indicador
+
+| Indicador | Dónde se evidencia |
+| --- | --- |
+| IE1 — Modelos de ramificación | Sección 1 (comparación Git Flow, GitHub Flow, Trunk-Based y GitLab Flow). |
+| IE2 — Repositorio con ramas estructuradas | Ramas `main`, `develop`, `feature/*`, `hotfix/*`, `fix/*`, `docs/*`; tabla de propósito de cada rama; `control-pr-*.yml`. |
+| IE3 — Flujo colaborativo con Git | PRs de `feature/*` a `develop` (ej. #74 Istio, #59 pruebas de aceptación), PRs `develop → main`, `hotfix/revertir-pr40`; comandos en la sección 1. |
+| IE4 — Flujo DevOps integrado | `ci-develop.yml`, `security-pipeline.yml`, `cd-main.yml`; despliegue en EKS. |
+| IE5 — Convenciones y buenas prácticas | Sección 2, plantilla de PR, CODEOWNERS y validación de commits en `cumplimiento.yml`. |
+| IE6 — Contenedores | `Dockerfile` multi-stage, imágenes en GHCR y Docker Hub etiquetadas por SHA. |
+| IE7 — Pruebas automatizadas | Pruebas unitarias en contenedor, integración, aceptación y humo; reportes JUnit/JaCoCo como artefactos. |
+| IE8 — Escalabilidad y seguridad | HPA, PDB, rolling update, Istio (balanceo, circuit breaker, mTLS); Snyk, SonarCloud, Trivy, Gitleaks, Dependabot y Secrets. |
+| IE9 — Despliegue automático con trazabilidad | `cd-main.yml` → EKS, imagen por SHA, `change-cause`, verificación del SHA en producción. |
+| IE10 — Orquestación | `k8s/ms-pedido.yaml`, `k8s/istio.yaml`, `docker-compose.yml`. |
+| IE11 — Monitoreo y logging | Actuator/Micrometer, logs JSON, Container Insights + CloudWatch Logs, Prometheus, Grafana, Kiali, alertas. |
+| IE12 — Métricas y dashboards | Dashboard `ms-pedido-devops` en CloudWatch, dashboards de Grafana/Istio, cobertura en SonarCloud y resúmenes de Actions. |
+| IE13 — Cumplimiento y auditoría | `cumplimiento.yml`, pruebas de aceptación antes de producción, environment `production` con aprobación, protección de ramas (sección 7). |
+
+---
+
+## 10. Uso de inteligencia artificial
+
+Conforme a las indicaciones de la asignatura ([bibliotecas.duoc.cl/ia](https://bibliotecas.duoc.cl/ia)):
+
+- **ChatGPT (OpenAI):** apoyo para entender errores de Git, GitHub Actions y Docker durante las evaluaciones parciales.
+- **Claude (Anthropic):** apoyo en la Evaluación Final Transversal para revisar el repositorio contra la pauta, proponer configuraciones de pipelines, Kubernetes/Istio, CloudWatch y auditoría, y redactar esta documentación técnica. Los commits en los que participó incluyen la línea `Co-Authored-By: Claude`.
+
+Todo el contenido generado con IA fue revisado y probado por el equipo en los pipelines del repositorio. Las **conclusiones y reflexiones individuales** de la carpeta `conclusiones/` fueron escritas por cada integrante **sin** apoyo de IA.
 
 ## Conclusiones individuales
 
-Las reflexiones personales se encuentran en la carpeta `conclusiones/`. Cada integrante debe revisar y mantener allí un texto propio sobre sus contribuciones, aprendizajes y dificultades, sin redacción asistida por IA.
+Las reflexiones personales están en la carpeta `conclusiones/`. Cada integrante escribe allí, con sus propias palabras, su aprendizaje y su contribución al proyecto.
