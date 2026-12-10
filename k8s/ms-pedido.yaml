@@ -196,7 +196,9 @@ spec:
       port: 80
       targetPort: 8080
 ---
-# Escalado automático: entre 2 y 5 pods según el uso de CPU y memoria
+# Escalado automático: entre 2 y 5 pods según el uso de CPU.
+# No se escala por memoria: la JVM reserva memoria al arrancar y no la devuelve,
+# así que siempre marcaría ~80 % y crearía pods que no se necesitan.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -216,12 +218,6 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 80
   behavior:
     # Para bajar pods espera 5 minutos estable (evita que suba y baje todo el rato)
     scaleDown:

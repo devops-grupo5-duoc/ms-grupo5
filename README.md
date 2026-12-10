@@ -266,7 +266,7 @@ docker buildx build --target test-reports --output type=local,dest=reportes .
 | `Deployment mysql` + `Service` | Base de datos con credenciales en el Secret `mysql-secret` y `readinessProbe`. Excluida del sidecar de Istio. |
 | `Deployment ms-pedido` | 2 réplicas, **rolling update sin caída** (`maxSurge: 1`, `maxUnavailable: 0`), `startupProbe`, `readinessProbe` y `livenessProbe` sobre Actuator, *requests* y *limits* de CPU/memoria, y contenedor endurecido (no root, disco de solo lectura, sin escalada de privilegios, sin *capabilities*, `seccomp`). |
 | `Service ms-pedido` | Balancea el tráfico entre los pods (puerto `http` 80 → 8080). |
-| `HorizontalPodAutoscaler` | **Autoscaling** de 2 a 5 pods cuando la CPU pasa el 70 % o la memoria el 80 %. Para bajar espera 5 minutos estable. |
+| `HorizontalPodAutoscaler` | **Autoscaling** de 2 a 5 pods cuando la CPU pasa el 70 %. Para bajar espera 5 minutos estable. No se usa la memoria porque la JVM la reserva al arrancar y no la libera: con esa métrica el HPA creaba pods innecesarios que no cabían en el nodo. |
 | `PodDisruptionBudget` | **Disponibilidad:** siempre queda al menos 1 pod atendiendo durante mantenciones del clúster. |
 
 ### Istio — `k8s/istio.yaml`
