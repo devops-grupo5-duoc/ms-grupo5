@@ -1,0 +1,385 @@
+{
+  "widgets": [
+    {
+      "type": "text",
+      "x": 0,
+      "y": 0,
+      "width": 24,
+      "height": 2,
+      "properties": {
+        "markdown": "# ms-pedido — Dashboard DevOps\nMétricas del pipeline CI/CD (las publica `cd-main.yml` en cada ejecución) y del clúster EKS (Container Insights). Sirve para decidir si una versión está sana antes de seguir desplegando."
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 2,
+      "width": 6,
+      "height": 4,
+      "properties": {
+        "title": "Disponibilidad (último despliegue)",
+        "region": "us-east-1",
+        "view": "singleValue",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "Disponibilidad",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Disponible (1=sí)",
+              "stat": "Minimum"
+            }
+          ]
+        ],
+        "period": 3600
+      }
+    },
+    {
+      "type": "metric",
+      "x": 6,
+      "y": 2,
+      "width": 6,
+      "height": 4,
+      "properties": {
+        "title": "Cobertura de pruebas (%)",
+        "region": "us-east-1",
+        "view": "singleValue",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "CoberturaLineas",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Líneas cubiertas %",
+              "stat": "Average"
+            }
+          ]
+        ],
+        "period": 3600
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 2,
+      "width": 6,
+      "height": 4,
+      "properties": {
+        "title": "Pruebas fallidas",
+        "region": "us-east-1",
+        "view": "singleValue",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "PruebasFallidas",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Fallidas",
+              "stat": "Maximum",
+              "color": "#d62728"
+            }
+          ],
+          [
+            "MsPedido/CICD",
+            "PruebasTotales",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Totales",
+              "stat": "Maximum"
+            }
+          ]
+        ],
+        "period": 3600
+      }
+    },
+    {
+      "type": "metric",
+      "x": 18,
+      "y": 2,
+      "width": 6,
+      "height": 4,
+      "properties": {
+        "title": "Vulnerabilidades en la imagen",
+        "region": "us-east-1",
+        "view": "singleValue",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "VulnerabilidadesCriticas",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Críticas",
+              "stat": "Maximum",
+              "color": "#d62728"
+            }
+          ],
+          [
+            "MsPedido/CICD",
+            "VulnerabilidadesAltas",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Altas",
+              "stat": "Maximum",
+              "color": "#ff7f0e"
+            }
+          ]
+        ],
+        "period": 3600
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 6,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Duración del pipeline CI/CD (segundos)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "PipelineDuracionSegundos",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Duración pipeline",
+              "stat": "Average"
+            }
+          ],
+          [
+            "MsPedido/CICD",
+            "BuildDuracionSegundos",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Build + publicación de imagen",
+              "stat": "Average"
+            }
+          ]
+        ],
+        "period": 3600
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 6,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Resultado de los despliegues",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "DespliegueExitoso",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Exitosos",
+              "stat": "Sum",
+              "color": "#2ca02c"
+            }
+          ],
+          [
+            "MsPedido/CICD",
+            "DespliegueFallido",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Fallidos",
+              "stat": "Sum",
+              "color": "#d62728"
+            }
+          ]
+        ],
+        "period": 3600,
+        "stacked": true
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 12,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Latencia de la API en el smoke test (ms)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "LatenciaHealthMs",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "/actuator/health",
+              "stat": "Average"
+            }
+          ],
+          [
+            "MsPedido/CICD",
+            "LatenciaPedidosMs",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "/api/v1/pedidos",
+              "stat": "Average"
+            }
+          ]
+        ],
+        "period": 3600
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 12,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Cobertura de pruebas en el tiempo (%)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "metrics": [
+          [
+            "MsPedido/CICD",
+            "CoberturaLineas",
+            "Servicio",
+            "ms-pedido",
+            {
+              "label": "Cobertura de líneas",
+              "stat": "Average"
+            }
+          ]
+        ],
+        "period": 3600,
+        "yAxis": {
+          "left": {
+            "min": 0,
+            "max": 100
+          }
+        }
+      }
+    },
+    {
+      "type": "metric",
+      "x": 0,
+      "y": 18,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "CPU y memoria de ms-pedido (Container Insights)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "period": 300,
+        "metrics": [
+          [
+            "ContainerInsights",
+            "pod_cpu_utilization",
+            "ClusterName",
+            "ms-pedido-eks",
+            "Namespace",
+            "ms-pedido",
+            "PodName",
+            "ms-pedido",
+            {
+              "label": "CPU %"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_memory_utilization",
+            "ClusterName",
+            "ms-pedido-eks",
+            "Namespace",
+            "ms-pedido",
+            "PodName",
+            "ms-pedido",
+            {
+              "label": "Memoria %"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "type": "metric",
+      "x": 12,
+      "y": 18,
+      "width": 12,
+      "height": 6,
+      "properties": {
+        "title": "Pods en ejecución y reinicios (escalado HPA)",
+        "region": "us-east-1",
+        "view": "timeSeries",
+        "period": 300,
+        "metrics": [
+          [
+            "ContainerInsights",
+            "namespace_number_of_running_pods",
+            "ClusterName",
+            "ms-pedido-eks",
+            "Namespace",
+            "ms-pedido",
+            {
+              "label": "Pods corriendo"
+            }
+          ],
+          [
+            "ContainerInsights",
+            "pod_number_of_container_restarts",
+            "ClusterName",
+            "ms-pedido-eks",
+            "Namespace",
+            "ms-pedido",
+            "PodName",
+            "ms-pedido",
+            {
+              "label": "Reinicios",
+              "stat": "Sum"
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "type": "log",
+      "x": 0,
+      "y": 24,
+      "width": 24,
+      "height": 6,
+      "properties": {
+        "title": "Errores en los logs de ms-pedido (últimos)",
+        "region": "us-east-1",
+        "view": "table",
+        "query": "SOURCE '/aws/containerinsights/ms-pedido-eks/application' | fields @timestamp, kubernetes.pod_name, log\n| filter kubernetes.namespace_name = 'ms-pedido' and (log like /ERROR/ or log like /Exception/)\n| sort @timestamp desc\n| limit 50"
+      }
+    },
+    {
+      "type": "alarm",
+      "x": 0,
+      "y": 30,
+      "width": 24,
+      "height": 3,
+      "properties": {
+        "title": "Alarmas",
+        "alarms": [
+          "arn:aws:cloudwatch:us-east-1:ACCOUNT_ID:alarm:ms-pedido-disponibilidad",
+          "arn:aws:cloudwatch:us-east-1:ACCOUNT_ID:alarm:ms-pedido-despliegue-fallido",
+          "arn:aws:cloudwatch:us-east-1:ACCOUNT_ID:alarm:ms-pedido-vulnerabilidades-criticas"
+        ]
+      }
+    }
+  ]
+}

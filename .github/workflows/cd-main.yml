@@ -1,52 +1,96 @@
 name: CD - Main
 
+# Se ejecuta en cada push a main (al fusionar un PR desde develop o hotfix/*) o a mano desde Actions
 on:
   push:
     branches:
       - main
   workflow_dispatch:
 
+# Permisos mínimos del GITHUB_TOKEN:
+# contents: leer el código | packages: publicar en GHCR | actions: leer la hora de inicio del run (métricas)
 permissions:
   contents: read
   packages: write
+  actions: read
 
+# Nunca corren dos despliegues a producción al mismo tiempo
 concurrency:
   group: despliegue-produccion
   cancel-in-progress: false
 
+env:
+  AWS_REGION: us-east-1
+  CLUSTER_NAME: ms-pedido-eks
+  TRIVY_VERSION: 0.58.1
+
 jobs:
+  # 1. Seguridad: Snyk (dependencias) + SonarCloud (calidad del código, Quality Gate)
   security:
     name: Seguridad
     uses: ./.github/workflows/security-pipeline.yml
     secrets: inherit
 
+  # 2. Pruebas unitarias DENTRO del contenedor (etapa "test" del Dockerfile)
   test:
-    name: Pruebas unitarias
+    name: Pruebas unitarias en contenedor
     runs-on: ubuntu-latest
+    outputs:
+      pruebas: ${{ steps.resumen.outputs.pruebas }}
+      fallidas: ${{ steps.resumen.outputs.fallidas }}
+      cobertura: ${{ steps.resumen.outputs.cobertura }}
     steps:
       - name: Descargar código
         uses: actions/checkout@v4
 
-      - name: Configurar Java
-        uses: actions/setup-java@v4
+      - name: Configurar Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Construye hasta la etapa test-reports: compila, corre "mvnw test" en el contenedor
+      # y copia los reportes (surefire + JaCoCo) a la carpeta reportes/
+      - name: Ejecutar pruebas dentro del contenedor
+        uses: docker/build-push-action@v6
         with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
+          context: .
+          target: test-reports
+          outputs: type=local,dest=reportes
+          cache-from: type=gha,scope=pruebas
+          cache-to: type=gha,mode=max,scope=pruebas
 
-      - name: Ejecutar pruebas
+      - name: Resumen de pruebas y cobertura
+        id: resumen
         run: |
-          chmod +x mvnw
-          ./mvnw -B verify
+          python3 - <<'EOF'
+          import csv, glob, os
+          import xml.etree.ElementTree as ET
+          total = fallidas = 0
+          for archivo in glob.glob('reportes/surefire-reports/TEST-*.xml'):
+              raiz = ET.parse(archivo).getroot()
+              total += int(raiz.get('tests', 0))
+              fallidas += int(raiz.get('failures', 0)) + int(raiz.get('errors', 0))
+          cubiertas = perdidas = 0
+          with open('reportes/jacoco/jacoco.csv') as f:
+              for fila in csv.DictReader(f):
+                  cubiertas += int(fila['LINE_COVERED'])
+                  perdidas += int(fila['LINE_MISSED'])
+          cobertura = round(100 * cubiertas / (cubiertas + perdidas), 1) if cubiertas + perdidas else 0
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f"pruebas={total}\nfallidas={fallidas}\ncobertura={cobertura}\n")
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as s:
+              s.write("### Pruebas unitarias (en contenedor)\n\n| Pruebas | Fallidas | Cobertura de líneas |\n|---|---|---|\n")
+              s.write(f"| {total} | {fallidas} | {cobertura} % |\n")
+          print(f"Pruebas: {total} | Fallidas: {fallidas} | Cobertura: {cobertura} %")
+          EOF
 
-      - name: Subir reportes de pruebas
+      - name: Subir reportes de pruebas y cobertura
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: reportes-pruebas
-          path: target/surefire-reports
+          path: reportes/
           if-no-files-found: warn
 
+  # 3. Pruebas de aceptación: levanta la app + MySQL con Docker Compose y prueba la API real
   acceptance:
     name: Pruebas de aceptacion
     needs: test
@@ -59,28 +103,92 @@ jobs:
       GIT_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
+
       - name: Levantar aplicacion y MySQL
         run: docker compose up -d --build --wait --wait-timeout 240
+
       - name: Probar endpoints
         run: |
           BASE=http://localhost:8080
+          # La app está sana y corre exactamente este commit
           curl -fsS $BASE/actuator/health | grep '"status":"UP"'
           curl -fsS $BASE/api/v1/info | grep "$GIT_SHA"
+          # La API responde bien a un caso válido y a uno inexistente
           test "$(curl -s -o /dev/null -w '%{http_code}' $BASE/api/v1/pedidos)" = "200"
           test "$(curl -s -o /dev/null -w '%{http_code}' $BASE/api/v1/pedidos/999999)" = "404"
-      - name: Aplicar manifest de Istio
-        run: kubectl apply -f k8s/istio.yaml
+          # El monitoreo funciona: se exponen métricas en formato Prometheus
+          curl -fsS $BASE/actuator/prometheus | grep -q "http_server_requests"
+          echo "Pruebas de aceptación OK"
+
       - name: Ver logs si falla
         if: failure()
         run: docker compose logs
 
+      - name: Apagar servicios
+        if: always()
+        run: docker compose down -v
+
+  # 4. Construir imagen, escanearla con Trivy y publicarla (solo si TODO lo anterior pasó)
   publish-image:
     name: Publicar imagen Docker
     needs: [security, test, acceptance]
     runs-on: ubuntu-latest
+    outputs:
+      criticas: ${{ steps.trivy.outputs.criticas }}
+      altas: ${{ steps.trivy.outputs.altas }}
+      duracion: ${{ steps.fin.outputs.duracion }}
     steps:
+      - name: Marcar inicio
+        run: echo "INICIO=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Descargar código
         uses: actions/checkout@v4
+
+      - name: Configurar Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Primero se construye la imagen localmente (sin publicar) para poder escanearla
+      - name: Construir imagen local
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ms-pedido:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Trivy revisa el sistema operativo de la imagen y las librerías del JAR.
+      # Si hay vulnerabilidades CRÍTICAS con parche disponible, la imagen NO se publica.
+      - name: Escanear imagen con Trivy
+        id: trivy
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:/work" \
+            aquasec/trivy:${TRIVY_VERSION} image \
+              --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL \
+              --ignorefile /work/.trivyignore \
+              --format json --output /work/trivy-imagen.json \
+              ms-pedido:${{ github.sha }}
+          docker run --rm -v "$PWD:/work" aquasec/trivy:${TRIVY_VERSION} convert --format table /work/trivy-imagen.json
+          CRITICAS=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL")] | length' trivy-imagen.json)
+          ALTAS=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="HIGH")] | length' trivy-imagen.json)
+          echo "criticas=$CRITICAS" >> "$GITHUB_OUTPUT"
+          echo "altas=$ALTAS" >> "$GITHUB_OUTPUT"
+          echo "### Escaneo de imagen (Trivy)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Críticas: **$CRITICAS** | Altas: **$ALTAS**" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CRITICAS" -gt 0 ]; then
+            echo "::error::La imagen tiene $CRITICAS vulnerabilidades críticas. Se detiene la publicación."
+            exit 1
+          fi
+
+      - name: Subir reporte de Trivy
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-imagen
+          path: trivy-imagen.json
+          if-no-files-found: warn
 
       - name: Iniciar sesión en GHCR
         uses: docker/login-action@v3
@@ -106,10 +214,8 @@ jobs:
             type=raw,value=${{ github.sha }}
             type=raw,value=latest
 
-      - name: Configurar Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Construir y publicar imagen
+      # Usa la misma caché, así que no vuelve a compilar: solo sube la imagen ya escaneada
+      - name: Publicar imagen en GHCR y Docker Hub
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -119,6 +225,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Duración del build
+        id: fin
+        run: echo "duracion=$(( $(date +%s) - INICIO ))" >> "$GITHUB_OUTPUT"
+
+  # 5. Despliegue en Kubernetes (EKS). El environment "production" exige aprobación (ver README)
   deploy:
     name: Desplegar en EKS
     needs: publish-image
@@ -126,34 +237,175 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
+
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: us-east-1
+          aws-region: ${{ env.AWS_REGION }}
+
       - name: Desplegar
         run: |
-          aws eks update-kubeconfig --name ms-pedido-eks --region us-east-1
+          aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+          # Trazabilidad: se despliega la imagen etiquetada con el SHA de este commit
           sed -i "s|ms-grupo5:latest|ms-grupo5:${GITHUB_SHA}|" k8s/ms-pedido.yaml
+          sed -i "s|value: \"sin-version\"|value: \"${GITHUB_SHA}\"|" k8s/ms-pedido.yaml
           kubectl apply -f k8s/ms-pedido.yaml
           kubectl apply -f k8s/istio.yaml
-          kubectl set env deployment/ms-pedido -n ms-pedido APP_VERSION=${GITHUB_SHA}
+          # Queda registrado en el historial de Kubernetes (kubectl rollout history) qué commit y qué run desplegó
+          kubectl annotate deployment/ms-pedido -n ms-pedido --overwrite \
+            kubernetes.io/change-cause="commit ${GITHUB_SHA} - run ${GITHUB_RUN_ID}"
           kubectl rollout status deployment/ms-pedido -n ms-pedido --timeout=300s
 
+      - name: Estado del despliegue
+        if: always()
+        run: |
+          kubectl get deploy,pods,hpa,pdb -n ms-pedido -o wide || true
+          kubectl rollout history deployment/ms-pedido -n ms-pedido | tail -5 || true
+
+  # 6. Pruebas de humo contra producción
   smoke-test:
     name: Pruebas de humo en EKS
     needs: deploy
     runs-on: ubuntu-latest
+    outputs:
+      latencia_health: ${{ steps.humo.outputs.latencia_health }}
+      latencia_pedidos: ${{ steps.humo.outputs.latencia_pedidos }}
     steps:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
-          aws-region: us-east-1
-      - name: Verificar health
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verificar la API desplegada
+        id: humo
         run: |
-          aws eks update-kubeconfig --name ms-pedido-eks --region us-east-1
-          kubectl port-forward -n ms-pedido svc/ms-pedido 8080:80 &
-          curl --fail --retry 10 --retry-delay 3 --retry-connrefused http://localhost:8080/actuator/health
+          aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+          kubectl port-forward -n ms-pedido svc/ms-pedido 8080:80 > /tmp/port-forward.log 2>&1 &
+          BASE=http://localhost:8080
+          curl -fsS --retry 10 --retry-delay 3 --retry-connrefused $BASE/actuator/health | grep '"status":"UP"'
+          # Trazabilidad: producción corre exactamente el commit que pasó por el pipeline
+          curl -fsS $BASE/api/v1/info | grep "${GITHUB_SHA}"
+          curl -fsS -o /dev/null $BASE/api/v1/pedidos
+          # Latencias en milisegundos (se publican en CloudWatch)
+          LAT_HEALTH=$(curl -s -o /dev/null -w '%{time_total}' $BASE/actuator/health | awk '{printf "%d", $1*1000}')
+          LAT_PEDIDOS=$(curl -s -o /dev/null -w '%{time_total}' $BASE/api/v1/pedidos | awk '{printf "%d", $1*1000}')
+          echo "latencia_health=$LAT_HEALTH" >> "$GITHUB_OUTPUT"
+          echo "latencia_pedidos=$LAT_PEDIDOS" >> "$GITHUB_OUTPUT"
+          echo "Health: ${LAT_HEALTH} ms | Pedidos: ${LAT_PEDIDOS} ms"
+
+  # 7. Métricas del pipeline -> AWS CloudWatch (dashboard + alarmas). Corre siempre, falle o no el resto.
+  metricas:
+    name: Publicar métricas en CloudWatch
+    needs: [security, test, acceptance, publish-image, deploy, smoke-test]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Calcular y publicar métricas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R_SECURITY: ${{ needs.security.result }}
+          R_TEST: ${{ needs.test.result }}
+          R_ACCEPTANCE: ${{ needs.acceptance.result }}
+          R_PUBLISH: ${{ needs.publish-image.result }}
+          R_DEPLOY: ${{ needs.deploy.result }}
+          R_SMOKE: ${{ needs.smoke-test.result }}
+          PRUEBAS: ${{ needs.test.outputs.pruebas }}
+          FALLIDAS: ${{ needs.test.outputs.fallidas }}
+          COBERTURA: ${{ needs.test.outputs.cobertura }}
+          CRITICAS: ${{ needs.publish-image.outputs.criticas }}
+          ALTAS: ${{ needs.publish-image.outputs.altas }}
+          BUILD_SEG: ${{ needs.publish-image.outputs.duracion }}
+          LAT_HEALTH: ${{ needs.smoke-test.outputs.latencia_health }}
+          LAT_PEDIDOS: ${{ needs.smoke-test.outputs.latencia_pedidos }}
+        run: |
+          INICIO=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .run_started_at)
+          export DURACION=$(( $(date +%s) - $(date -d "$INICIO" +%s) ))
+          python3 - <<'EOF'
+          import json, os
+          e = os.environ
+          dim = [{"Name": "Servicio", "Value": "ms-pedido"}]
+          resultados = [e[k] for k in ("R_SECURITY", "R_TEST", "R_ACCEPTANCE", "R_PUBLISH", "R_DEPLOY", "R_SMOKE")]
+          exito = all(r == "success" for r in resultados)
+          metricas = {
+              ("PipelineDuracionSegundos", "Seconds"): e.get("DURACION"),
+              ("DespliegueExitoso", "Count"): 1 if exito else 0,
+              ("DespliegueFallido", "Count"): 0 if exito else 1,
+              ("PruebasTotales", "Count"): e.get("PRUEBAS"),
+              # Si el job de pruebas falló no hay reporte, pero se cuenta al menos 1 fallo
+              ("PruebasFallidas", "Count"): e.get("FALLIDAS") or (1 if e["R_TEST"] == "failure" else None),
+              ("CoberturaLineas", "Percent"): e.get("COBERTURA"),
+              ("VulnerabilidadesCriticas", "Count"): e.get("CRITICAS"),
+              ("VulnerabilidadesAltas", "Count"): e.get("ALTAS"),
+              ("BuildDuracionSegundos", "Seconds"): e.get("BUILD_SEG"),
+              ("LatenciaHealthMs", "Milliseconds"): e.get("LAT_HEALTH"),
+              ("LatenciaPedidosMs", "Milliseconds"): e.get("LAT_PEDIDOS"),
+          }
+          # Disponibilidad solo se informa si realmente se probó producción
+          if e["R_SMOKE"] in ("success", "failure"):
+              metricas[("Disponibilidad", "None")] = 1 if e["R_SMOKE"] == "success" else 0
+          datos = [{"MetricName": n, "Unit": u, "Value": float(v), "Dimensions": dim}
+                   for (n, u), v in metricas.items() if v not in (None, "")]
+          json.dump(datos, open("metricas.json", "w"), indent=2)
+          with open(e["GITHUB_STEP_SUMMARY"], "a") as s:
+              s.write("### Métricas enviadas a CloudWatch (MsPedido/CICD)\n\n| Métrica | Valor |\n|---|---|\n")
+              for d in datos:
+                  s.write(f"| {d['MetricName']} | {d['Value']:g} {d['Unit']} |\n")
+          EOF
+          aws cloudwatch put-metric-data --namespace "MsPedido/CICD" --metric-data file://metricas.json
+          cat metricas.json
+
+      - name: Crear o actualizar el dashboard
+        run: |
+          CUENTA=$(aws sts get-caller-identity --query Account --output text)
+          sed "s/ACCOUNT_ID/${CUENTA}/g" observabilidad/cloudwatch-dashboard.json > dashboard.json
+          aws cloudwatch put-dashboard --dashboard-name ms-pedido-devops --dashboard-body file://dashboard.json
+          echo "Dashboard: https://${AWS_REGION}.console.aws.amazon.com/cloudwatch/home?region=${AWS_REGION}#dashboards/dashboard/ms-pedido-devops" >> "$GITHUB_STEP_SUMMARY"
+
+      # Opcional: si existe el secreto ALERT_EMAIL, las alarmas avisan por correo (Amazon SNS)
+      - name: Configurar aviso por correo
+        id: sns
+        if: env.ALERT_EMAIL != ''
+        run: |
+          TOPIC=$(aws sns create-topic --name ms-pedido-alertas --query TopicArn --output text)
+          if ! aws sns list-subscriptions-by-topic --topic-arn "$TOPIC" --query 'Subscriptions[].Endpoint' --output text | grep -q "$ALERT_EMAIL"; then
+            aws sns subscribe --topic-arn "$TOPIC" --protocol email --notification-endpoint "$ALERT_EMAIL"
+          fi
+          echo "topic=$TOPIC" >> "$GITHUB_OUTPUT"
+
+      - name: Crear o actualizar alarmas
+        env:
+          TOPIC: ${{ steps.sns.outputs.topic }}
+        run: |
+          ACCION=()
+          if [ -n "$TOPIC" ]; then ACCION=(--alarm-actions "$TOPIC"); fi
+          COMUN=(--namespace "MsPedido/CICD" --dimensions Name=Servicio,Value=ms-pedido
+                 --period 3600 --evaluation-periods 1 --treat-missing-data notBreaching)
+          aws cloudwatch put-metric-alarm --alarm-name ms-pedido-disponibilidad \
+            --alarm-description "La API no respondió en las pruebas de humo de producción" \
+            --metric-name Disponibilidad --statistic Minimum \
+            --comparison-operator LessThanThreshold --threshold 1 "${COMUN[@]}" "${ACCION[@]}"
+          aws cloudwatch put-metric-alarm --alarm-name ms-pedido-despliegue-fallido \
+            --alarm-description "Falló una ejecución del pipeline CD de main" \
+            --metric-name DespliegueFallido --statistic Sum \
+            --comparison-operator GreaterThanOrEqualToThreshold --threshold 1 "${COMUN[@]}" "${ACCION[@]}"
+          aws cloudwatch put-metric-alarm --alarm-name ms-pedido-vulnerabilidades-criticas \
+            --alarm-description "Trivy encontró vulnerabilidades críticas en la imagen" \
+            --metric-name VulnerabilidadesCriticas --statistic Maximum \
+            --comparison-operator GreaterThanOrEqualToThreshold --threshold 1 "${COMUN[@]}" "${ACCION[@]}"
+          aws cloudwatch describe-alarms --alarm-name-prefix ms-pedido \
+            --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
