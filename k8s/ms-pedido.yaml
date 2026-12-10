@@ -70,8 +70,16 @@ kind: Deployment
 metadata:
   name: ms-pedido
   namespace: ms-pedido
+  labels:
+    app: ms-pedido
 spec:
   replicas: 2
+  # Rolling update sin caída: primero levanta un pod nuevo y recién después baja uno viejo
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: ms-pedido
@@ -80,9 +88,17 @@ spec:
       labels:
         app: ms-pedido
         version: v1
+      annotations:
+        # Prometheus (addon de Istio) lee estas anotaciones para recolectar las métricas de la app
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /actuator/prometheus
     spec:
       imagePullSecrets:
         - name: ghcr-secret
+      # El pod no necesita hablar con la API de Kubernetes, así que no se monta el token
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       containers:
         - name: ms-pedido
           image: ghcr.io/devops-grupo5-duoc/ms-grupo5:latest
@@ -108,18 +124,36 @@ spec:
               value: "jdbc:mysql://mysql:3306/$(MYSQL_DATABASE)?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true"
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=25.0"
+            # El pipeline reemplaza "sin-version" por el SHA del commit (se ve en /api/v1/info)
+            - name: APP_VERSION
+              value: "sin-version"
+            # Logs en formato JSON (ECS) para poder buscarlos y filtrarlos en CloudWatch Logs Insights
+            - name: LOGGING_STRUCTURED_FORMAT_CONSOLE
+              value: ecs
+            # En producción no se imprimen las consultas SQL (ruido en los logs)
+            - name: SPRING_JPA_SHOW_SQL
+              value: "false"
+          # startupProbe: le da hasta 3 minutos a Spring Boot para arrancar
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 18
+          # readinessProbe: si falla, el pod deja de recibir tráfico del Service
           readinessProbe:
             httpGet:
-              path: /actuator/health
+              path: /actuator/health/readiness
               port: 8080
-            initialDelaySeconds: 60
             periodSeconds: 10
+            failureThreshold: 3
+          # livenessProbe: si falla, Kubernetes reinicia el contenedor
           livenessProbe:
             httpGet:
-              path: /actuator/health
+              path: /actuator/health/liveness
               port: 8080
-            initialDelaySeconds: 90
             periodSeconds: 15
+            failureThreshold: 3
           resources:
             requests:
               cpu: 250m
@@ -127,19 +161,42 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+          # Endurecimiento del contenedor (buenas prácticas CIS / NSA para Kubernetes)
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            # Con el disco en solo lectura, Tomcat y la JVM necesitan un /tmp donde escribir
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: ms-pedido
   namespace: ms-pedido
+  labels:
+    app: ms-pedido
 spec:
   selector:
     app: ms-pedido
   ports:
-    - port: 80
+    # El nombre "http" le indica a Istio el protocolo (necesario para sus métricas y ruteo)
+    - name: http
+      port: 80
       targetPort: 8080
 ---
+# Escalado automático: entre 2 y 5 pods según el uso de CPU y memoria
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -159,3 +216,25 @@ spec:
         target:
           type: Utilization
           averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+  behavior:
+    # Para bajar pods espera 5 minutos estable (evita que suba y baje todo el rato)
+    scaleDown:
+      stabilizationWindowSeconds: 300
+---
+# Disponibilidad: durante mantenciones del clúster siempre queda al menos 1 pod atendiendo
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ms-pedido
+  namespace: ms-pedido
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: ms-pedido
