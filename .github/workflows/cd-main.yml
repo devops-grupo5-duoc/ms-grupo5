@@ -44,7 +44,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # Construye hasta la etapa test-reports: compila, corre "mvnw test" en el contenedor
       # y copia los reportes (surefire + JaCoCo) a la carpeta reportes/
@@ -145,7 +145,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # Primero se construye la imagen localmente (sin publicar) para poder escanearla
       - name: Construir imagen local
