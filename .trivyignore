@@ -1,0 +1,4 @@
+# Vulnerabilidades aceptadas temporalmente en el escaneo de Trivy.
+# Cada excepción debe tener el ID (CVE), el motivo y quién la revisó, igual que en .snyk.
+# Formato: una línea por CVE, por ejemplo:
+#   CVE-0000-00000  # Sin parche disponible; dependencia transitiva. Revisado por: <nombre>. Revisar el: AAAA-MM-DD
