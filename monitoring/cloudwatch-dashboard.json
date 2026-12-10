@@ -1,0 +1,27 @@
+{
+  "widgets": [
+    {"type":"text","x":0,"y":0,"width":24,"height":1,
+     "properties":{"markdown":"# ms-pedido en EKS: rendimiento y disponibilidad"}},
+    {"type":"metric","x":0,"y":1,"width":12,"height":6,
+     "properties":{"title":"CPU por pod (%)","region":"us-east-1","view":"timeSeries","stat":"Average","period":60,
+      "metrics":[[{"expression":"SEARCH('{ContainerInsights,ClusterName,Namespace,PodName} MetricName=\"pod_cpu_utilization\" ClusterName=\"ms-pedido-eks\" Namespace=\"ms-pedido\"', 'Average', 60)","id":"e1"}]]}},
+    {"type":"metric","x":12,"y":1,"width":12,"height":6,
+     "properties":{"title":"Memoria por pod (%)","region":"us-east-1","view":"timeSeries","stat":"Average","period":60,
+      "metrics":[[{"expression":"SEARCH('{ContainerInsights,ClusterName,Namespace,PodName} MetricName=\"pod_memory_utilization\" ClusterName=\"ms-pedido-eks\" Namespace=\"ms-pedido\"', 'Average', 60)","id":"e2"}]]}},
+    {"type":"metric","x":0,"y":7,"width":12,"height":6,
+     "properties":{"title":"Pods en ejecucion por servicio (disponibilidad)","region":"us-east-1","view":"timeSeries","stat":"Average","period":60,
+      "metrics":[[{"expression":"SEARCH('{ContainerInsights,ClusterName,Namespace,Service} MetricName=\"service_number_of_running_pods\" ClusterName=\"ms-pedido-eks\" Namespace=\"ms-pedido\"', 'Average', 60)","id":"e3"}]]}},
+    {"type":"metric","x":12,"y":7,"width":12,"height":6,
+     "properties":{"title":"Reinicios de contenedores","region":"us-east-1","view":"timeSeries","stat":"Maximum","period":60,
+      "metrics":[[{"expression":"SEARCH('{ContainerInsights,ClusterName,Namespace,PodName} MetricName=\"pod_number_of_container_restarts\" ClusterName=\"ms-pedido-eks\" Namespace=\"ms-pedido\"', 'Maximum', 60)","id":"e4"}]]}},
+    {"type":"metric","x":0,"y":13,"width":12,"height":6,
+     "properties":{"title":"CPU de los nodos (%)","region":"us-east-1","view":"timeSeries","stat":"Average","period":60,
+      "metrics":[[{"expression":"SEARCH('{ContainerInsights,ClusterName} MetricName=\"node_cpu_utilization\" ClusterName=\"ms-pedido-eks\"', 'Average', 60)","id":"e5"}]]}},
+    {"type":"metric","x":12,"y":13,"width":12,"height":6,
+     "properties":{"title":"Trafico de red por pod (bytes recibidos)","region":"us-east-1","view":"timeSeries","stat":"Average","period":60,
+      "metrics":[[{"expression":"SEARCH('{ContainerInsights,ClusterName,Namespace,PodName} MetricName=\"pod_network_rx_bytes\" ClusterName=\"ms-pedido-eks\" Namespace=\"ms-pedido\"', 'Average', 60)","id":"e6"}]]}},
+        {"type":"log","x":0,"y":19,"width":24,"height":6,
+     "properties":{"title":"Errores recientes en logs de ms-pedido","region":"us-east-1","view":"table",
+      "query":"SOURCE '/aws/containerinsights/ms-pedido-eks/application' | fields @timestamp, kubernetes.pod_name, log | filter kubernetes.namespace_name = 'ms-pedido' and log like /(?i)(error|exception)/ | sort @timestamp desc | limit 20"}}
+    ]
+}
