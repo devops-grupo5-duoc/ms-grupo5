@@ -369,13 +369,6 @@ jobs:
           aws cloudwatch put-metric-data --namespace "MsPedido/CICD" --metric-data file://metricas.json
           cat metricas.json
 
-      - name: Crear o actualizar el dashboard
-        run: |
-          CUENTA=$(aws sts get-caller-identity --query Account --output text)
-          sed "s/ACCOUNT_ID/${CUENTA}/g" observabilidad/cloudwatch-dashboard.json > dashboard.json
-          aws cloudwatch put-dashboard --dashboard-name ms-pedido-devops --dashboard-body file://dashboard.json
-          echo "Dashboard: https://${AWS_REGION}.console.aws.amazon.com/cloudwatch/home?region=${AWS_REGION}#dashboards/dashboard/ms-pedido-devops" >> "$GITHUB_STEP_SUMMARY"
-
       # Opcional: si existe el secreto ALERT_EMAIL, las alarmas avisan por correo (Amazon SNS)
       - name: Configurar aviso por correo
         id: sns
@@ -409,3 +402,10 @@ jobs:
             --comparison-operator GreaterThanOrEqualToThreshold --threshold 1 "${COMUN[@]}" "${ACCION[@]}"
           aws cloudwatch describe-alarms --alarm-name-prefix ms-pedido \
             --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+
+      - name: Crear o actualizar el dashboard
+        run: |
+          CUENTA=$(aws sts get-caller-identity --query Account --output text)
+          sed "s/ACCOUNT_ID/${CUENTA}/g" observabilidad/cloudwatch-dashboard.json > dashboard.json
+          aws cloudwatch put-dashboard --dashboard-name ms-pedido-devops --dashboard-body file://dashboard.json
+          echo "Dashboard: https://${AWS_REGION}.console.aws.amazon.com/cloudwatch/home?region=${AWS_REGION}#dashboards/dashboard/ms-pedido-devops" >> "$GITHUB_STEP_SUMMARY"
