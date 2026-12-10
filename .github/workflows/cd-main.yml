@@ -49,7 +49,7 @@ jobs:
       # Construye hasta la etapa test-reports: compila, corre "mvnw test" en el contenedor
       # y copia los reportes (surefire + JaCoCo) a la carpeta reportes/
       - name: Ejecutar pruebas dentro del contenedor
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: test-reports
@@ -149,7 +149,7 @@ jobs:
 
       # Primero se construye la imagen localmente (sin publicar) para poder escanearla
       - name: Construir imagen local
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
@@ -216,7 +216,7 @@ jobs:
 
       # Usa la misma caché, así que no vuelve a compilar: solo sube la imagen ya escaneada
       - name: Publicar imagen en GHCR y Docker Hub
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true

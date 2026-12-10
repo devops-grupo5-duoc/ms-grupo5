@@ -32,7 +32,7 @@ jobs:
       # Compila y ejecuta las pruebas unitarias DENTRO del contenedor (etapa "test" del Dockerfile).
       # Si una prueba falla, la construcción falla y el pipeline se detiene.
       - name: Ejecutar pruebas dentro del contenedor
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: test-reports
