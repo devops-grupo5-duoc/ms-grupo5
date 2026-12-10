@@ -1,0 +1,21 @@
+# Responsables de revisar cada parte del repositorio.
+# Con la regla "Require review from Code Owners" activa en main y develop,
+# GitHub no deja fusionar un PR sin la aprobación de al menos uno de ellos.
+
+# Por defecto, todo el equipo revisa cualquier cambio
+*                       @eduardo-fernandezC @AntonellaCastillo @PedroParker99
+
+# Pipelines CI/CD y políticas de seguridad: cambios sensibles, los revisa todo el equipo
+/.github/               @eduardo-fernandezC @AntonellaCastillo @PedroParker99
+/.snyk                  @eduardo-fernandezC @AntonellaCastillo @PedroParker99
+/.trivyignore           @eduardo-fernandezC @AntonellaCastillo @PedroParker99
+/.gitleaksignore        @eduardo-fernandezC @AntonellaCastillo @PedroParker99
+
+# Infraestructura (Docker, Kubernetes, Istio) y observabilidad
+/Dockerfile             @eduardo-fernandezC @PedroParker99
+/docker-compose.yml     @eduardo-fernandezC @PedroParker99
+/k8s/                   @eduardo-fernandezC @PedroParker99
+/observabilidad/        @PedroParker99 @eduardo-fernandezC
+
+# Código y pruebas del microservicio
+/src/                   @AntonellaCastillo @eduardo-fernandezC @PedroParker99
