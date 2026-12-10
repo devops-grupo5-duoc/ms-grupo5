@@ -1,0 +1,79 @@
+name: Observabilidad (instalación en EKS)
+
+# Instala las herramientas de monitoreo y logging en el clúster.
+# Se ejecuta a mano (Actions > Observabilidad > Run workflow) una vez por clúster,
+# o automáticamente cuando cambian sus archivos en main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/observabilidad.yml
+      - observabilidad/**
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  CLUSTER_NAME: ms-pedido-eks
+
+jobs:
+  instalar:
+    name: Instalar monitoreo y logging
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Conectar con el clúster
+        run: aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+
+      # CloudWatch Container Insights: métricas de CPU/memoria/pods y envío de logs de los
+      # contenedores a CloudWatch Logs (/aws/containerinsights/<cluster>/application) con Fluent Bit
+      - name: Instalar CloudWatch Observability (Container Insights + logs)
+        run: |
+          if aws eks describe-addon --cluster-name "$CLUSTER_NAME" --addon-name amazon-cloudwatch-observability >/dev/null 2>&1; then
+            echo "El addon ya está instalado"
+          else
+            aws eks create-addon --cluster-name "$CLUSTER_NAME" --addon-name amazon-cloudwatch-observability
+          fi
+          aws eks wait addon-active --cluster-name "$CLUSTER_NAME" --addon-name amazon-cloudwatch-observability
+          kubectl get pods -n amazon-cloudwatch
+
+      # Addons de Istio: Prometheus (recolecta métricas de la malla y de la app),
+      # Grafana (dashboards de Istio) y Kiali (mapa de servicios y tráfico en vivo).
+      # Se usa la misma versión de Istio que está instalada en el clúster.
+      - name: Instalar Prometheus, Grafana y Kiali de Istio
+        run: |
+          IMAGEN=$(kubectl get deploy istiod -n istio-system -o jsonpath='{.spec.template.spec.containers[0].image}')
+          VERSION=$(echo "$IMAGEN" | sed -E 's/.*:([0-9]+\.[0-9]+).*/\1/')
+          echo "Istio instalado: $IMAGEN (rama release-$VERSION)"
+          BASE="https://raw.githubusercontent.com/istio/istio/release-${VERSION}/samples/addons"
+          for addon in prometheus grafana kiali; do
+            kubectl apply -f "$BASE/$addon.yaml"
+          done
+          kubectl rollout status deployment/prometheus -n istio-system --timeout=300s
+          kubectl rollout status deployment/grafana -n istio-system --timeout=300s
+          kubectl rollout status deployment/kiali -n istio-system --timeout=300s
+
+      - name: Cómo abrir las herramientas
+        run: |
+          {
+            echo "### Observabilidad instalada"
+            echo ""
+            echo "| Herramienta | Comando (desde tu PC con kubectl) | URL |"
+            echo "|---|---|---|"
+            echo "| Kiali (mapa de servicios) | \`kubectl port-forward -n istio-system svc/kiali 20001:20001\` | http://localhost:20001 |"
+            echo "| Grafana (dashboards Istio) | \`kubectl port-forward -n istio-system svc/grafana 3000:3000\` | http://localhost:3000 |"
+            echo "| Prometheus (consultas) | \`kubectl port-forward -n istio-system svc/prometheus 9090:9090\` | http://localhost:9090 |"
+            echo ""
+            echo "CloudWatch: dashboard **ms-pedido-devops** y logs en \`/aws/containerinsights/${CLUSTER_NAME}/application\`"
+          } >> "$GITHUB_STEP_SUMMARY"

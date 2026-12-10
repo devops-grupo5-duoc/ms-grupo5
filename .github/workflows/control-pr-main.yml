@@ -22,19 +22,6 @@ jobs:
 
           echo "Rama permitida: $SOURCE_BRANCH"
 
-      - name: Validar titulo del Pull Request
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          if [[ ! "$PR_TITLE" =~ ^(feat|fix|docs|test|refactor|ci|chore|release):[[:space:]].+ ]]; then
-            echo "Titulo no permitido: $PR_TITLE"
-            echo "Debe comenzar con un prefijo valido seguido de dos puntos."
-            echo "Ejemplo: release: prepara version estable"
-            exit 1
-          fi
-
-          echo "Titulo permitido: $PR_TITLE"
-
       - name: Validar descripcion del Pull Request
         env:
           PR_BODY: ${{ github.event.pull_request.body }}

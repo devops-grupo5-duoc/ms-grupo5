@@ -1,21 +1,52 @@
 name: Notificar fallos al equipo
+
+# Se activa cuando termina cualquiera de estos workflows.
+# Si terminó con error, crea un Issue (alerta) para que el equipo lo revise.
 on:
   workflow_run:
-    workflows: ["CI", "Control de Pull Request - Develop", "Control de Pull Request - Main"]
+    workflows:
+      - "CI"
+      - "CD - Main"
+      - "Security Pipeline (Snyk + SonarCloud)"
+      - "Escaneo de secretos"
+      - "Cumplimiento y auditoría"
+      - "Control de Pull Request - Develop"
+      - "Control de Pull Request - Main"
     types: [completed]
+
+# Sin este permiso GitHub responde 403 al intentar crear el Issue
+permissions:
+  issues: write
+  actions: read
 
 jobs:
   notify:
     if: ${{ github.event.workflow_run.conclusion == 'failure' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Crear issue de alerta
+      - name: Crear o actualizar issue de alerta
         uses: actions/github-script@v7
         with:
           script: |
-            github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `⚠️ Pipeline falló: ${context.payload.workflow_run.name}`,
-              body: `El workflow **${context.payload.workflow_run.name}** falló en la rama \`${context.payload.workflow_run.head_branch}\`.\n\nRevisa el detalle aquí: ${context.payload.workflow_run.html_url}`
-            })
+            const run = context.payload.workflow_run;
+            const titulo = `⚠️ Pipeline falló: ${run.name} (${run.head_branch})`;
+            // Si ya hay una alerta abierta para el mismo workflow y rama, se comenta en ella (evita duplicados)
+            const abiertas = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: 'alerta-pipeline', per_page: 100
+            });
+            const existente = abiertas.data.find(i => i.title === titulo);
+            const detalle = `El workflow **${run.name}** falló en la rama \`${run.head_branch}\` ` +
+              `(commit \`${run.head_sha.substring(0, 7)}\`, evento \`${run.event}\`).\n\n` +
+              `Revisa el detalle aquí: ${run.html_url}`;
+            if (existente) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: existente.number, body: `Volvió a fallar.\n\n${detalle}`
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title: titulo, body: detalle, labels: ['alerta-pipeline']
+              });
+            }

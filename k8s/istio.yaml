@@ -1,0 +1,104 @@
+# Gateway: punto de entrada del tráfico externo al clúster (Istio Ingress Gateway)
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: ms-pedido-gateway
+  namespace: ms-pedido
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - "*"
+---
+# VirtualService: reglas de ruteo desde el Gateway hacia el Service ms-pedido
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: ms-pedido
+  namespace: ms-pedido
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - ms-pedido-gateway
+  http:
+    - route:
+        - destination:
+            host: ms-pedido
+            port:
+              number: 80
+      # Si una petición tarda más de 10 s se corta (evita que se acumulen conexiones colgadas)
+      timeout: 10s
+      # Reintenta solo cuando falla la conexión (no reintenta errores de la app, para no duplicar pedidos)
+      retries:
+        attempts: 2
+        perTryTimeout: 5s
+        retryOn: connect-failure,refused-stream,reset
+---
+# DestinationRule: cómo se reparte el tráfico entre los pods de ms-pedido
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: ms-pedido
+  namespace: ms-pedido
+spec:
+  host: ms-pedido
+  trafficPolicy:
+    # Balanceo de carga: envía cada petición al pod con menos peticiones activas
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # Tráfico entre servicios cifrado con los certificados que maneja Istio
+    tls:
+      mode: ISTIO_MUTUAL
+    # Límite de conexiones para que un pico de tráfico no tumbe a la app
+    connectionPool:
+      tcp:
+        maxConnections: 100
+      http:
+        http1MaxPendingRequests: 100
+        maxRequestsPerConnection: 10
+    # Circuit breaker: si un pod responde 5 errores 5xx seguidos se saca del balanceo por 30 s
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+# PeerAuthentication: exige mTLS (cifrado y autenticación mutua) entre los pods del namespace
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: ms-pedido
+spec:
+  mtls:
+    mode: STRICT
+---
+# AuthorizationPolicy: las métricas internas no se publican hacia Internet.
+# Bloquea /actuator/prometheus y /actuator/metrics cuando la petición viene del Ingress Gateway.
+# Prometheus las sigue leyendo dentro del clúster (lo hace por el puerto de métricas de Istio).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: bloquear-metricas-externas
+  namespace: ms-pedido
+spec:
+  selector:
+    matchLabels:
+      app: ms-pedido
+  action: DENY
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+      to:
+        - operation:
+            paths:
+              - /actuator/prometheus
+              - /actuator/metrics*

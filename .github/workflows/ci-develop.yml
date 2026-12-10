@@ -19,32 +19,38 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Compilar y probar
+    name: Compilar y probar (en contenedor)
     runs-on: ubuntu-latest
 
     steps:
       - name: Descargar código
         uses: actions/checkout@v4
 
-      - name: Configurar Java
-        uses: actions/setup-java@v4
+      - name: Configurar Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Compila y ejecuta las pruebas unitarias DENTRO del contenedor (etapa "test" del Dockerfile).
+      # Si una prueba falla, la construcción falla y el pipeline se detiene.
+      - name: Ejecutar pruebas dentro del contenedor
+        uses: docker/build-push-action@v6
         with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
+          context: .
+          target: test-reports
+          outputs: type=local,dest=reportes
+          cache-from: type=gha,scope=pruebas
+          cache-to: type=gha,mode=max,scope=pruebas
 
-      - name: Dar permisos a Maven Wrapper
-        run: chmod +x mvnw
+      - name: Resumen de pruebas
+        run: |
+          echo "### Pruebas unitarias (en contenedor)" >> "$GITHUB_STEP_SUMMARY"
+          cat reportes/surefire-reports/*.txt | grep "Tests run" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Ejecutar pruebas
-        run: ./mvnw -B verify
-
-      - name: Subir reportes de pruebas
+      - name: Subir reportes de pruebas y cobertura
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: reportes-pruebas
-          path: target/surefire-reports
+          path: reportes/
           if-no-files-found: warn
 
   integracion-docker:

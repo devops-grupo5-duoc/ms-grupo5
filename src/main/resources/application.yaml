@@ -18,3 +18,33 @@ spring:
 
 server:
   port: 8080
+  # Al apagar un pod espera a que terminen las peticiones en curso (rolling update sin errores)
+  shutdown: graceful
+
+# ---------- Monitoreo (Spring Boot Actuator) ----------
+management:
+  endpoints:
+    web:
+      exposure:
+        # health: estado de la app | info: datos de la app | metrics y prometheus: métricas
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        # Habilita /actuator/health/liveness y /actuator/health/readiness (los usa Kubernetes)
+        enabled: true
+  metrics:
+    tags:
+      # Etiquetas que se agregan a todas las métricas para poder filtrarlas en los dashboards
+      application: ${spring.application.name}
+      version: ${app.version:local}
+    distribution:
+      # Percentiles del tiempo de respuesta de la API (p50, p95, p99)
+      percentiles-histogram:
+        http.server.requests: true
+
+# ---------- Logging ----------
+logging:
+  level:
+    root: INFO
+    com.example.ms_pedido: INFO
