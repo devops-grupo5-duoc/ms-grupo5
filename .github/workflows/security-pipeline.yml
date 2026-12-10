@@ -66,11 +66,12 @@ jobs:
       - name: Make mvnw executable
         run: chmod +x mvnw
 
+      # Corre las pruebas para que JaCoCo genere la cobertura y SonarCloud la muestre
       - name: Run SonarCloud
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: |
-          ./mvnw -B verify -DskipTests \
+          ./mvnw -B verify \
             org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
             -Dsonar.projectKey=eduardo-fernandezc_ms-grupo5 \
             -Dsonar.organization=eduardo-fernandezc \
