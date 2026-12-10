@@ -84,7 +84,7 @@ jobs:
 
       - name: Subir reportes de pruebas y cobertura
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: reportes-pruebas
           path: reportes/
@@ -184,7 +184,7 @@ jobs:
 
       - name: Subir reporte de Trivy
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: trivy-imagen
           path: trivy-imagen.json
