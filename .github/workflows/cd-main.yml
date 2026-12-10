@@ -41,7 +41,7 @@ jobs:
       cobertura: ${{ steps.resumen.outputs.cobertura }}
     steps:
       - name: Descargar código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Buildx
         uses: docker/setup-buildx-action@v3
@@ -102,7 +102,7 @@ jobs:
       MYSQL_ROOT_PASSWORD: root_temporal_ci
       GIT_SHA: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Levantar aplicacion y MySQL
         run: docker compose up -d --build --wait --wait-timeout 240
@@ -142,7 +142,7 @@ jobs:
         run: echo "INICIO=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Descargar código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Buildx
         uses: docker/setup-buildx-action@v3
@@ -236,7 +236,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -306,7 +306,7 @@ jobs:
     env:
       ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
