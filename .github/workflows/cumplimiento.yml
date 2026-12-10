@@ -1,0 +1,107 @@
+name: Cumplimiento y auditoría
+
+# Auditoría automática de seguridad y buenas prácticas:
+# - en cada PR a develop/main y en cada push a develop
+# - una vez por semana (lunes 09:00 UTC), para detectar vulnerabilidades nuevas aunque no haya cambios
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop]
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write   # subir resultados a la pestaña Security > Code scanning
+
+env:
+  TRIVY_VERSION: 0.58.1
+
+jobs:
+  # 1. Configuración segura de Dockerfile y manifiestos de Kubernetes
+  #    Trivy compara contra reglas basadas en CIS Benchmarks y la guía de hardening de Kubernetes (NSA/CISA)
+  configuracion:
+    name: Auditoría de configuración (Dockerfile y Kubernetes)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Escanear configuración con Trivy
+        run: |
+          # Reporte completo para la pestaña Security de GitHub
+          docker run --rm -v "$PWD:/work" aquasec/trivy:${TRIVY_VERSION} config \
+            --format sarif --output /work/trivy-config.sarif /work
+          # Tabla en el log. Falla si hay hallazgos CRÍTICOS
+          docker run --rm -v "$PWD:/work" aquasec/trivy:${TRIVY_VERSION} config \
+            --severity HIGH,CRITICAL --exit-code 0 /work
+          docker run --rm -v "$PWD:/work" aquasec/trivy:${TRIVY_VERSION} config \
+            --severity CRITICAL --exit-code 1 /work
+
+      - name: Publicar resultados en GitHub Security
+        if: always() && hashFiles('trivy-config.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  # 2. SBOM (lista de todos los componentes del software) en formato CycloneDX
+  #    Sirve para auditar qué librerías y licencias usa el proyecto
+  sbom:
+    name: Inventario de componentes (SBOM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generar SBOM con Trivy
+        run: |
+          docker run --rm -v "$PWD:/work" aquasec/trivy:${TRIVY_VERSION} fs \
+            --format cyclonedx --output /work/sbom-ms-pedido.cdx.json /work
+          echo "Componentes en el SBOM: $(jq '.components | length' sbom-ms-pedido.cdx.json)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Revisar licencias
+        run: |
+          # Lista las licencias encontradas. Falla si aparece una licencia prohibida para uso comercial cerrado
+          docker run --rm -v "$PWD:/work" aquasec/trivy:${TRIVY_VERSION} fs \
+            --scanners license --severity CRITICAL --exit-code 1 /work
+
+      - name: Guardar SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom-ms-pedido.cdx.json
+
+  # 3. Convención de commits (Conventional Commits) en los PR
+  #    Verifica que se cumpla la norma documentada en el README (trazabilidad de cambios)
+  convencion-commits:
+    name: Convención de commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validar mensajes de commit del PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          PATRON='^(feat|fix|docs|test|refactor|ci|chore|release|build|perf|style|revert)(\([a-z0-9._-]+\))?!?: .+'
+          ERRORES=0
+          # Se omiten los merge commits y los "Revert" que genera GitHub automáticamente
+          while IFS= read -r linea; do
+            SHA="${linea%% *}"; MENSAJE="${linea#* }"
+            if [[ "$MENSAJE" == Revert* ]]; then continue; fi
+            if [[ "$MENSAJE" =~ $PATRON ]]; then
+              echo "OK     $SHA $MENSAJE"
+            else
+              echo "::error::Commit $SHA no cumple la convención: $MENSAJE"
+              ERRORES=$((ERRORES + 1))
+            fi
+          done < <(git log --no-merges --format='%h %s' "$BASE_SHA..$HEAD_SHA")
+          if [ "$ERRORES" -gt 0 ]; then
+            echo "Formato esperado: tipo(alcance): descripción  (ver README > Convenciones de commits)"
+            exit 1
+          fi
