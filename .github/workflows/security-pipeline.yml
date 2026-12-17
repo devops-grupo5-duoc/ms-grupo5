@@ -39,7 +39,7 @@ jobs:
       # always(): sube el reporte real aunque Snyk falle
       - name: Upload Snyk Report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: snyk-report
           path: snyk-report.json
